@@ -4,6 +4,8 @@ date: 2026-11-26
 category: event
 summary: Pour célébrer la création de l’ASICC et le lancement de son site internet, nous organisons notre premier bazar solidaire en ligne au bénéfice des élèves.
 draft: false
+pinned: true
+pinUntil: "2026-11-29 18:00"
 ---
 
 À l’occasion de la création officielle de l’Association de la Section Internationale Coréenne à Courbevoie (ASICC) et du lancement de notre site internet, nous avons le plaisir d’organiser **le premier bazar solidaire en ligne de l’ASICC** !

@@ -8,9 +8,11 @@ const news = defineCollection({
   schema: z.object({
     title: z.string(),
     date: z.coerce.date(),
-    category: z.enum(['notice', 'event', 'relations', 'press']),
+    category: z.enum(['notice', 'event', 'school', 'relations', 'press']),
     summary: z.string(),
     draft: z.boolean().default(false),
+    pinned: z.boolean().default(false),
+    pinUntil: z.string().optional(),
   }),
 });
 

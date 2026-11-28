@@ -1,7 +1,7 @@
 ---
 title: "2027–2028학년도 한국어 국제섹션 온라인 입학설명회 안내"
 date: 2026-11-27
-category: notice
+category: event
 summary: "12월 4일(금) 저녁 8시 온라인 설명회 · 유치원 및 초등학교 입학 지원 마감 12월 18일(금)"
 draft: false
 ---

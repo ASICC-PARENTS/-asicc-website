@@ -5,7 +5,7 @@ import Base from '../../../layouts/Base.astro';
 import PageHero from '../../../components/PageHero.astro';
 import NewsCard from '../../../components/NewsCard.astro';
 import { langPaths, L, type Lang } from '../../../i18n/ui';
-import { CATS } from '../../../data/news';
+import { NEWS_TABS } from '../../../data/news';
 
 export const getStaticPaths = langPaths;
 const lang = Astro.params.lang as Lang;
@@ -22,7 +22,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
     <div class="row between gap-16" style="margin-bottom:24px">
       <div class="filters" role="group" aria-label={pageText(lang, 'item_005')}>
         <button class="chip" type="button" data-cat="all" aria-pressed="true">{pageText(lang, 'item_006')}</button>
-        {Object.entries(CATS).map(([k, c]) => <button class="chip" type="button" data-cat={k} aria-pressed="false">{c[lang]}</button>)}
+        {Object.entries(NEWS_TABS).map(([k, c]) => <button class="chip" type="button" data-cat={k} aria-pressed="false">{c[lang]}</button>)}
       </div>
       <label class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -39,7 +39,10 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
     const chips = document.querySelectorAll<HTMLButtonElement>('[data-cat].chip');
     const cards = document.querySelectorAll<HTMLElement>('#list [data-cat]');
     const q = document.getElementById('q') as HTMLInputElement;
-    let cat = 'all';
+    const requested = new URLSearchParams(location.search).get('category');
+    const initial = requested === 'press' ? 'relations' : requested;
+    let cat = [...chips].some(b => b.dataset.cat === initial) ? initial! : 'all';
+    chips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === cat)));
     const apply = () => {
       const term = q.value.trim().toLowerCase(); let n = 0;
       cards.forEach((c) => {
@@ -52,5 +55,6 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
       cat = b.dataset.cat!; chips.forEach((x) => x.setAttribute('aria-pressed', String(x === b))); apply();
     }));
     q.addEventListener('input', apply);
+    apply();
   </script>
 </Base>

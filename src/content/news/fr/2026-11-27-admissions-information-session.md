@@ -1,7 +1,7 @@
 ---
 title: "Rentrée 2027–2028 : réunion d’information en ligne sur la section internationale coréenne"
 date: 2026-11-27
-category: notice
+category: event
 summary: "Réunion en ligne le vendredi 4 décembre à 20 h · Candidatures en maternelle et en élémentaire jusqu’au vendredi 18 décembre"
 draft: false
 ---

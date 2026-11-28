@@ -1,0 +1,119 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { href, formatDate, type Lang } from '../i18n/ui';
+import { CATS, NEWS_TABS, newsTab, isNewsPinActive, type NewsTab } from '../data/news';
+
+interface Props { lang: Lang; items: CollectionEntry<'news'>[]; title: string }
+const {lang, items, title} = Astro.props;
+const ko = lang === 'ko';
+const tabs = Object.keys(NEWS_TABS) as NewsTab[];
+const listUrl = href(lang, 'news/');
+const categoryUrl = (tab: NewsTab) => `${listUrl}?category=${tab}`;
+// Keep at most five recent posts per tab plus any pinned posts, so the
+// homepage remains compact even as the public archive grows.
+const candidates = items.filter(n => n.data.pinned || items.filter(x => newsTab(x.data.category) === newsTab(n.data.category)).slice(0, 5).includes(n));
+const pinned = candidates.find(n => isNewsPinActive(n.data.pinned, n.data.pinUntil));
+const normal = candidates.filter(n => n !== pinned && newsTab(n.data.category) === 'notice').slice(0, pinned ? 4 : 5);
+const visible = pinned ? [pinned, ...normal] : normal;
+const rows = [...visible, ...candidates.filter(n => !visible.includes(n))];
+const label = (tab: NewsTab) => ko ? `${NEWS_TABS[tab].ko} 더 보기` : `Voir plus · ${NEWS_TABS[tab].fr}`;
+---
+<div class="panel news-panel" data-home-news data-archive={listUrl}>
+  <div class="panel-head news-header">
+    <h2>{title}</h2>
+    <a href={listUrl}>{ko ? '전체 보기' : 'Tout voir'} →</a>
+  </div>
+  <nav class="news-tabs" role="tablist" aria-label={ko ? '소식 분류' : 'Rubriques des actualités'}>
+    {tabs.map(tab => <a id={`home-news-tab-${tab}`} role="tab" href={categoryUrl(tab)} data-home-news-tab={tab} data-more-label={label(tab)} aria-controls="home-news-rows" aria-selected={tab === 'notice' ? 'true' : 'false'} tabindex={tab === 'notice' ? 0 : -1}>{NEWS_TABS[tab][lang]}</a>)}
+  </nav>
+  <div id="home-news-rows" role="tabpanel" aria-labelledby="home-news-tab-notice">
+    <ul class="plist news-rows">
+      {rows.map(n => {
+        const c = CATS[n.data.category];
+        const isPin = n === pinned;
+        return <li data-home-news-row data-category={newsTab(n.data.category)} data-pinned={String(n.data.pinned)} data-pin-until={n.data.pinUntil ?? ''} data-order={candidates.indexOf(n)} data-active-pin={isPin ? 'true' : undefined} hidden={!visible.includes(n)}>
+          <a href={href(lang, `news/${n.id.split('/')[1]}/`)}>
+            <span class="news-meta">
+              <span class="news-pin" hidden={!isPin} data-pin-badge><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-4 2-3 5-4-4 5-3 1-5ZM10 14l-7 7"/></svg>{ko ? '상단 고정' : 'À la une'}</span>
+              <span class={`pill ${c.pill}`}>{c[lang]}</span>
+              <time class="tiny" datetime={n.data.date.toISOString().slice(0, 10)}>{formatDate(lang, n.data.date)}</time>
+            </span>
+            <b>{n.data.title}</b>
+            {n.data.pinUntil && <span class="news-pin-deadline" data-pin-deadline hidden={!isPin}>{ko ? '고정 종료' : 'À la une jusqu’au'} · {n.data.pinUntil} {ko ? '(파리)' : '(Paris)'}</span>}
+          </a>
+        </li>;
+      })}
+    </ul>
+    <p class="news-empty" data-home-news-empty hidden={normal.length > 0}>{ko ? '이 분류에 등록된 소식이 아직 없습니다.' : 'Aucune actualité dans cette rubrique.'}</p>
+  </div>
+  <a class="news-more" data-home-news-more href={categoryUrl('notice')}>{label('notice')} →</a>
+</div>
+<style>
+  .news-panel { min-width:0; overflow:hidden; }
+  .news-header { border-bottom:0; padding:14px 17px 10px; gap:8px; }
+  .news-header a { flex:none; }
+  .news-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:0 10px; border-bottom:1px solid var(--line); }
+  .news-tabs a { display:flex; justify-content:center; align-items:center; min-height:44px; padding:6px 3px; text-align:center; border-bottom:3px solid transparent; text-decoration:none; color:var(--ink-3); font-family:var(--strong); font-weight:500; font-size:12px; line-height:1.35; overflow-wrap:anywhere; }
+  .news-tabs a:hover { background:var(--cheongja-w); }
+  .news-tabs a[aria-selected="true"] { color:var(--cheongja-dd); background:var(--cheongja-w); border-color:var(--cheongja); font-weight:600; }
+  .news-tabs a:focus-visible { outline-offset:-3px; }
+  .news-rows a { padding:12px 17px; gap:6px; }
+  .news-meta { display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; }
+  .news-meta .tiny { font-size:11.5px; }
+  .news-pin { display:inline-flex; gap:4px; align-items:center; color:var(--hong); font-size:11.5px; font-weight:700; }
+  .news-rows li[data-active-pin="true"] { background:#fcf4f1; border-left:3px solid var(--hong); }
+  .news-rows li[data-active-pin="true"] a { padding-left:14px; }
+  .news-rows li[data-active-pin="true"] b { color:#632520; font-weight:600; }
+  .news-pin-deadline { color:var(--hong); font-size:11px; line-height:1.5; }
+  .news-empty { padding:20px 16px; color:var(--ink-3); font-size:13px; text-align:center; }
+  .news-more { display:block; border-top:1px solid var(--line); padding:12px 14px; color:var(--cheongja-dd); text-align:center; text-decoration:none; font-size:12px; }
+  .news-more:hover { background:var(--cheongja-w); }
+</style>
+<script>
+  import { isNewsPinActive } from '../data/news';
+  document.querySelectorAll<HTMLElement>('[data-home-news]').forEach(panel => {
+    const tabs = [...panel.querySelectorAll<HTMLAnchorElement>('[data-home-news-tab]')];
+    const rows = [...panel.querySelectorAll<HTMLLIElement>('[data-home-news-row]')].sort((a,b) => Number(a.dataset.order)-Number(b.dataset.order));
+    const list = panel.querySelector<HTMLUListElement>('.news-rows')!;
+    const more = panel.querySelector<HTMLAnchorElement>('[data-home-news-more]')!;
+    const empty = panel.querySelector<HTMLElement>('[data-home-news-empty]')!;
+    const tabpanel = panel.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    let active = tabs[0];
+    function render() {
+      const pin = rows.find(row => isNewsPinActive(row.dataset.pinned === 'true', row.dataset.pinUntil));
+      const normal = rows.filter(row => row !== pin && row.dataset.category === active.dataset.homeNewsTab).slice(0, pin ? 4 : 5);
+      const visible = pin ? [pin, ...normal] : normal;
+      rows.forEach(row => {
+        row.hidden = !visible.includes(row);
+        if (row === pin) row.dataset.activePin = 'true'; else delete row.dataset.activePin;
+        row.querySelector<HTMLElement>('[data-pin-badge]')!.hidden = row !== pin;
+        const deadline = row.querySelector<HTMLElement>('[data-pin-deadline]');
+        if (deadline) deadline.hidden = row !== pin;
+      });
+      // Move the pinned row before the first visible normal row, without duplicating it.
+      // Avoid unnecessary DOM mutations when the order is unchanged.
+      visible.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null); });
+      tabs.forEach(tab => { tab.setAttribute('aria-selected', String(tab === active)); tab.tabIndex = tab === active ? 0 : -1; });
+      tabpanel.setAttribute('aria-labelledby', active.id);
+      more.href = active.href; more.textContent = `${active.dataset.moreLabel} →`;
+      empty.hidden = normal.length > 0;
+    }
+    tabs.forEach((tab,i) => {
+      tab.addEventListener('click', event => { if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); active = tab; render(); });
+      tab.addEventListener('keydown', event => {
+        const next = event.key === 'ArrowRight' ? (i+1)%tabs.length : event.key === 'ArrowLeft' ? (i+tabs.length-1)%tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 : -1;
+        if (next >= 0) { event.preventDefault(); active = tabs[next]; active.focus(); render(); }
+        else if (event.key === ' ') { event.preventDefault(); active = tab; render(); }
+      });
+    });
+    render();
+    // Expire highlights on a still-open homepage, in Paris local time.
+    // No network, storage, credentials or shared site state are involved.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => { if (!timer && rows.some(row => row.dataset.pinned === 'true' && row.dataset.pinUntil)) timer = setInterval(render, 15000); };
+    start();
+    window.addEventListener('pagehide', () => { if(timer) clearInterval(timer); timer = undefined; });
+    window.addEventListener('pageshow', () => { render(); start(); });
+    document.addEventListener('visibilitychange', () => { if(!document.hidden) render(); });
+  });
+</script>

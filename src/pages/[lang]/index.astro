@@ -3,9 +3,9 @@
 import pageCopy from '../../data/cms/pages/index.json';
 import { getCollection } from 'astro:content';
 import Base from '../../layouts/Base.astro';
-import { langPaths, href, L, formatDate, type Lang } from '../../i18n/ui';
+import { langPaths, href, L, type Lang } from '../../i18n/ui';
 import { LEVELS, EVENTS } from '../../data/site';
-import { CATS } from '../../data/news';
+import HomeNewsPanel from '../../components/HomeNewsPanel.astro';
 import cmsCopy from '../../data/site-copy.json';
 import cmsTiles from '../../data/cms/home-tiles.json';
 import HomeCampaigns from '../../components/HomeCampaigns.astro';
@@ -16,8 +16,7 @@ const lang = Astro.params.lang as Lang;
 const loc = lang === 'ko' ? 'ko-KR' : 'fr-FR';
 
 const news = (await getCollection('news', (e) => e.id.startsWith(`${lang}/`) && !e.data.draft))
-  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf())
-  .slice(0, 5);
+  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const upcoming = [...EVENTS].filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
 
@@ -67,20 +66,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
       ))}
     </nav>
 
-    <div class="panel">
-      <div class="panel-head"><h2>{pageText(lang, 'item_004')}</h2><a href={href(lang, 'news/')}>{pageText(lang, 'item_005')} →</a></div>
-      <ul class="plist">
-        {news.map((n) => {
-          const c = CATS[n.data.category];
-          return (
-            <li><a href={href(lang, `news/${n.id.split('/')[1]}/`)}>
-              <span class="row gap-8"><span class={`pill ${c.pill}`}>{c[lang]}</span><time class="tiny">{formatDate(lang, n.data.date)}</time></span>
-              <b>{n.data.title}</b>
-            </a></li>
-          );
-        })}
-      </ul>
-    </div>
+    <HomeNewsPanel lang={lang} items={news} title={pageText(lang, 'item_004')} />
 
     <div class="panel">
       <div class="panel-head"><h2>{pageText(lang, 'item_006')}</h2><a href={href(lang, 'events/')}>{pageText(lang, 'item_007')} →</a></div>

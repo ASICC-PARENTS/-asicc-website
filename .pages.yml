@@ -3244,6 +3244,8 @@ content:
           label: 공지
         - name: event
           label: 행사
+        - name: school
+          label: 소식
         - name: relations
           label: 대외협력
         - name: press
@@ -3255,6 +3257,12 @@ content:
     - name: draft
       label: 임시 저장(공개하지 않음)
       type: boolean
+    - name: pinned
+      label: 메인 최근 소식 상단 고정
+      type: boolean
+    - name: pinUntil
+      label: 고정 종료 (파리 현지 시간 YYYY-MM-DD HH:mm, 비워 두면 수동 해제)
+      type: string
     - name: body
       label: 본문
       type: rich-text
@@ -3294,8 +3302,10 @@ content:
           label: Annonce
         - name: event
           label: Événement
+        - name: school
+          label: Vie de la section
         - name: relations
-          label: Relations institutionnelles
+          label: Partenariats
         - name: press
           label: Presse
     - name: summary
@@ -3305,6 +3315,12 @@ content:
     - name: draft
       label: Brouillon (non publié)
       type: boolean
+    - name: pinned
+      label: Épingler en haut des actualités de l’accueil
+      type: boolean
+    - name: pinUntil
+      label: Fin de mise en avant (heure de Paris YYYY-MM-DD HH:mm, vide si manuelle)
+      type: string
     - name: body
       label: Texte
       type: rich-text
@@ -3454,7 +3470,7 @@ content:
         label: Français
         type: string
     - name: item_004
-      label: 공지, 행사, 대외활동, 언론 보도와 기고문을 모았…
+      label: 공지, 행사, 국제섹션 소식, 대외협력 안내
       type: object
       fields:
       - name: ko
