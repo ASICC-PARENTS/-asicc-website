@@ -4,6 +4,8 @@ date: 2026-11-27
 category: event
 summary: "12월 4일(금) 저녁 8시 온라인 설명회 · 유치원 및 초등학교 입학 지원 마감 12월 18일(금)"
 draft: false
+pinned: true
+pinUntil: "2026-12-04 20:00"
 ---
 
 안녕하세요. 꾸흐브부아 한국어 국제섹션 학부모협회(ASICC)입니다.

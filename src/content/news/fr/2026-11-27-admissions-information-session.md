@@ -4,6 +4,8 @@ date: 2026-11-27
 category: event
 summary: "Réunion en ligne le vendredi 4 décembre à 20 h · Candidatures en maternelle et en élémentaire jusqu’au vendredi 18 décembre"
 draft: false
+pinned: true
+pinUntil: "2026-12-04 20:00"
 ---
 
 Chers parents,
