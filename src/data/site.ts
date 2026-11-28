@@ -30,8 +30,8 @@ export const FAQ = admissions.FAQ.map((entry) => ({
   a: { ko: entry.a.ko.replaceAll('{{contact_email}}', cmsCopy.contact_email),
        fr: entry.a.fr.replaceAll('{{contact_email}}', cmsCopy.contact_email) },
 }));
-export type SiteEvent = { date: string; time?: T; title: T; place: T; kind: 'school' | 'asso' | 'info'; desc?: T; tentative?: boolean };
-type CmsEvent = { date: string; title_ko: string; title_fr: string; place_ko: string; place_fr: string; kind: SiteEvent["kind"]; tentative?: boolean; time_ko?: string; time_fr?: string; desc_ko?: string; desc_fr?: string };
+export type SiteEvent = { date: string; time?: T; title: T; place: T; kind: 'school' | 'asso' | 'info'; desc?: T; tentative?: boolean; path?: string };
+type CmsEvent = { date: string; title_ko: string; title_fr: string; place_ko: string; place_fr: string; kind: SiteEvent["kind"]; tentative?: boolean; time_ko?: string; time_fr?: string; desc_ko?: string; desc_fr?: string; path?: string };
 export const EVENTS: SiteEvent[] = (cmsEvents as CmsEvent[]).map((e) => ({
   date: e.date,
   title: { ko: e.title_ko, fr: e.title_fr },
@@ -39,6 +39,7 @@ export const EVENTS: SiteEvent[] = (cmsEvents as CmsEvent[]).map((e) => ({
   kind: e.kind as SiteEvent['kind'],
   ...(e.time_ko || e.time_fr ? { time: { ko: e.time_ko || '', fr: e.time_fr || '' } } : {}),
   ...(e.desc_ko || e.desc_fr ? { desc: { ko: e.desc_ko || '', fr: e.desc_fr || '' } } : {}),
+  ...(e.path ? { path: e.path } : {}),
   tentative: e.tentative,
 }));
 // Legacy Sources 컴포넌트용 정보(공개 출력 여부는 컴포넌트가 결정).

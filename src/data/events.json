@@ -11,6 +11,18 @@
     "desc_fr": "Période indiquée : du 4 novembre au 18 décembre 2026, sous réserve de confirmation dans l’avis officiel."
   },
   {
+    "date": "2026-12-04",
+    "title_ko": "2027–2028학년도 한국어 국제섹션 온라인 입학설명회",
+    "title_fr": "Rentrée 2027–2028 : réunion d’information en ligne",
+    "kind": "info",
+    "tentative": false,
+    "place_ko": "온라인",
+    "place_fr": "En ligne",
+    "time_ko": "오후 8시 (프랑스 시간)",
+    "time_fr": "20 h (heure de Paris)",
+    "path": "news/2026-11-27-admissions-information-session/"
+  },
+  {
     "date": "2026-12-18",
     "title_ko": "유치원/초등학교 (1차) 지원서 마감 ",
     "title_fr": "Clôture de la première campagne (prévision)",

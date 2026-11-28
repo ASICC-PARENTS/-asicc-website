@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import pageCopy from '../../data/cms/pages/events.json';
 import PageHero from '../../components/PageHero.astro';
-import { langPaths, L, type Lang } from '../../i18n/ui';
+import { langPaths, href, L, type Lang } from '../../i18n/ui';
 import { EVENTS, ANNUAL } from '../../data/site';
 
 export const getStaticPaths = langPaths;
@@ -38,7 +38,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
               <div class="datebox"><b>{d.getDate()}</b><span>{d.toLocaleDateString(loc, { weekday: 'short' })}</span></div>
               <div class="info">
                 <div class="row gap-8"><span class={`pill ${KIND[e.kind].pill}`}>{KIND[e.kind][lang]}</span>{e.tentative && <span class="pill pill-warn">{pageText(lang, 'item_006')}</span>}</div>
-                <h3 class="h3" style="font-size:17px">{L(lang, e.title)}</h3>
+                <h3 class="h3" style="font-size:17px">{e.path ? <a href={href(lang, e.path)}>{L(lang, e.title)}</a> : L(lang, e.title)}</h3>
                 <span class="tiny"><span>{L(lang, e.place)}</span>{e.time && <span>{L(lang, e.time)}</span>}</span>
                 {e.desc && <p class="small muted">{L(lang, e.desc)}</p>}
               </div>

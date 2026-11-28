@@ -3171,6 +3171,9 @@ content:
     - name: time_fr
       label: 시간 - 프랑스어 (선택)
       type: string
+    - name: path
+      label: 관련 페이지 경로 (선택, 언어 접두어 제외)
+      type: string
     - name: desc_ko
       label: 안내 - 한국어 (선택)
       type: text
