@@ -31,7 +31,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
     <div class="stack gap-12" style="margin:20px 0 32px">
       <div class="row gap-8"><span class={`pill ${c.pill}`}>{c[lang]}</span><time class="tiny" datetime={entry.data.date.toISOString().slice(0, 10)}>{formatDate(lang, entry.data.date)}</time></div>
       <h1 class="h1">{entry.data.title}</h1>
-      <p class="lead">{entry.data.summary}</p>
+      {/* The list summary remains in NewsCard and page metadata only. */}
     </div>
     <div class="prose"><Content /></div>
     {!hasAlt && <p class="notice notice-info" style="margin-top:32px">{pageText(lang, 'item_002')}</p>}

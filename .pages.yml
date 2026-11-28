@@ -3251,7 +3251,7 @@ content:
         - name: press
           label: 언론·기고
     - name: summary
-      label: 목록용 요약
+      label: 목록용 요약 (상세 페이지에는 표시하지 않음)
       type: text
       required: true
     - name: draft
@@ -3309,7 +3309,7 @@ content:
         - name: press
           label: Presse
     - name: summary
-      label: Résumé
+      label: Résumé pour la liste (non affiché dans l’article)
       type: text
       required: true
     - name: draft

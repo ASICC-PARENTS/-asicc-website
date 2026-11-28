@@ -5,7 +5,6 @@ category: notice
 summary: 2027-2028 꾸흐브부아 한국어 국제섹션 유치원/초등학교 지원자 모집
 draft: false
 ---
-# 2027–2028학년도 한국어 국제섹션 신입생 모집 안내
 
 **2027–2028학년도 프랑스 공립학교 한국어 국제섹션(Section Internationale Coréenne) 신입생 모집을 안내드립니다.**
 

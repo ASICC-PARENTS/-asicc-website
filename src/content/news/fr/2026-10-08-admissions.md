@@ -6,8 +6,6 @@ summary: Ouverture des candidatures 2027–2028 pour la maternelle et l’école
 draft: false
 ---
 
-# Candidatures 2027–2028 – Section internationale coréenne
-
 Les candidatures à la **section internationale coréenne de Courbevoie**, relevant de l’académie de Versailles, sont ouvertes pour l’année scolaire **2027–2028**.
 
 ## Établissements et niveaux concernés
