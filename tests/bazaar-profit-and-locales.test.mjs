@@ -41,7 +41,9 @@ test('product editor uses TTC-only costs, bidirectional selling prices and check
   const app=await read('../src/lib/bazaar/admin/app.js');
   const service=await read('../firebase-functions-bazaar/bazaar/service.mjs');
   assert.match(app,/모든 가격은 TTC 기준입니다/);
-  assert.match(app,/매입가\/박스 TTC/);
+  assert.match(app,/매입 단가 TTC/);
+  assert.match(app,/발주 단위당 수량/);
+  assert.match(app,/발주 단위/);
   assert.match(app,/data-key="sale"/);
   assert.match(app,/if\(k!==\x27roi\x27\)margin\.value/);
   assert.match(app,/updateCalculatedPrice\(p,val\)/);
@@ -108,4 +110,16 @@ test('French native admin dialogs and test sign-in have explicit translations',a
   assert.ok(app.includes("language('최종 확인','CONFIRMER')"));
   const api=await read('../src/lib/bazaar/api.ts');
   assert.ok(api.includes("t('테스트 로그인','Connexion de test')"));
+});
+
+
+test('legacy purchasing units infer EA for single-unit packs and preserve explicit selection',async()=>{
+  const app=await read('../src/lib/bazaar/admin/app.js');
+  const line=app.match(/^const purchaseUnit=(.*);$/m)[1];
+  const unit=Function('return ('+line+')')();
+  assert.equal(unit({pack:1}),'EA');
+  assert.equal(unit({pack:12}),'BOX');
+  assert.equal(unit({pack:1,purchaseUnit:'BOX'}),'BOX');
+  assert.match(app,/unit:p\.purchaseUnit/);
+  assert.match(app,/snapshot\?\.purchaseUnit/);
 });

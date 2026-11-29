@@ -40,7 +40,7 @@ export function productViewModel(p) {
     id:p.id, saved:true, soldQty:Number.isSafeInteger(p.soldQty)?p.soldQty:null, hasOrderHistory:p.hasOrderHistory===true, ko:p.titleKo, fr:p.titleFr, koDesc:p.descriptionKo, frDesc:p.descriptionFr,
     vendor:p.supplier, photo:p.imageUrl||'', photoPath:p.photoPath||'', emoji:'📦',
     buy:p.boxPriceTtcCents==null?'':p.boxPriceTtcCents/100, originalBuy:p.boxPriceTtcCents/100, boxHt:p.boxPriceHtCents??null,
-    sale:p.retailCents==null?'':p.retailCents/100, pack:p.packQty??'',
+    sale:p.retailCents==null?'':p.retailCents/100, pack:p.packQty??'',purchaseUnit:p.purchaseUnit||null,
     storage:storageLabels[p.storage]||p.storage,
     boxes:p.plannedBoxes??'', limitMode:p.limitMode==='box'?'auto':p.limitMode||'unlimited',
     manualLimit:p.manualLimit??'', active:p.included??(p.visible&&!p.archivedAt),
@@ -50,7 +50,7 @@ export function productViewModel(p) {
 export function productPayload(p) {
   return {
     id:p.id, titleKo:p.ko, titleFr:p.fr, descriptionKo:p.koDesc, descriptionFr:p.frDesc,
-    supplier:p.vendor, imageUrl:p.photo, photoPath:p.photoPath, packQty:p.pack===''?null:Number(p.pack),
+    supplier:p.vendor, imageUrl:p.photo, photoPath:p.photoPath, packQty:p.pack===''?null:Number(p.pack),...(p.purchaseUnit?{purchaseUnit:p.purchaseUnit}:{}),
     storage:storageValues[p.storage]||p.storage||'',
     boxPriceTtcCents:p.buy===''?null:Math.round(p.buy*100), boxPriceHtCents:p.buy===p.originalBuy?p.boxHt:null,
     retailCents:p.sale===''?null:Math.round(p.sale*100), plannedBoxes:p.boxes===''?null:Number(p.boxes),

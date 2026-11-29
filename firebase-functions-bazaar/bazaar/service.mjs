@@ -141,7 +141,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     if(!vendor||vendor.length>120||!Array.isArray(data.lines)||data.lines.length>100)bad('발주서 정보를 확인해 주세요.');
     const lines=data.lines.map(line=>{
       const name=s(line.name),unit=s(line.unit);
-      if(!name||name.length>200||!['박스','개','봉','세트'].includes(unit)
+      if(!name||name.length>200||!['BOX','EA','박스','개','봉','세트'].includes(unit)
         ||!Number.isSafeInteger(line.qty)||line.qty<0||line.qty>10000
         ||!cents(line.priceCents)||!cents(line.amountCents))bad('발주 품목·단위를 확인해 주세요.');
       return {id:s(line.id).slice(0,70),name,unit,qty:line.qty,priceCents:line.priceCents,
@@ -214,7 +214,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
   }
   const orderItem=(p,id,qty)=>({id,qty,priceCents:p.retailCents,titleKo:p.titleKo,titleFr:p.titleFr,supplier:p.supplier,
     descriptionKo:p.descriptionKo||'',descriptionFr:p.descriptionFr||'',imageUrl:p.imageUrl||'',photoPath:p.photoPath||'',
-    storage:p.storage||'ambient',packQty:p.packQty,boxPriceTtcCents:p.boxPriceTtcCents,
+    storage:p.storage||'ambient',packQty:p.packQty,boxPriceTtcCents:p.boxPriceTtcCents,...(p.purchaseUnit?{purchaseUnit:p.purchaseUnit}:{}),
     boxPriceHtCents:p.boxPriceHtCents??null,plannedBoxes:p.plannedBoxes??null});
   const totalFor=items=>items.reduce((total,item)=>total+item.qty*item.priceCents,0);
   function orderTotal(items){
@@ -426,6 +426,11 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     if(!validUrl(out.imageUrl)||(!(allowIncomplete&&out.storage==='')&&!['ambient','chilled','frozen'].includes(out.storage)))bad(out.titleKo+' — 상품 이미지 주소 또는 보관 방법을 확인해 주세요.');
     if(out.retailCents==null?!allowIncomplete:!cents(out.retailCents)||out.retailCents<=0)bad(out.titleKo+' — TTC 판매가격이 없거나 0 이하입니다.');
     if((out.packQty==null?!allowIncomplete:!Number.isSafeInteger(out.packQty)||out.packQty<1||out.packQty>10000)||(out.boxPriceTtcCents==null?!allowIncomplete:!cents(out.boxPriceTtcCents))||out.boxPriceHtCents!=null&&!cents(out.boxPriceHtCents))bad('매입가격 또는 박스당 입수량을 확인해 주세요.');
+    const purchaseUnit=p.purchaseUnit??existing?.purchaseUnit;
+    if(purchaseUnit!=null){
+      if(!['BOX','EA'].includes(purchaseUnit)||purchaseUnit==='EA'&&out.packQty!==1)bad('EA 발주 단위는 1개여야 합니다.');
+      out.purchaseUnit=purchaseUnit;
+    }
     if(out.plannedBoxes!=null&&(!Number.isSafeInteger(out.plannedBoxes)||out.plannedBoxes<0||out.plannedBoxes>10000))bad('발주 박스 수를 확인해 주세요.');
     if(!['manual','box','unlimited'].includes(out.limitMode)||out.manualLimit!=null&&(!Number.isSafeInteger(out.manualLimit)||out.manualLimit<0))bad('한정 수량을 확인해 주세요.');
     if(!allowIncomplete&&out.limitMode==='box'&&out.plannedBoxes==null)bad('박스 연동을 사용하려면 발주 예정 박스 수가 필요합니다.');
