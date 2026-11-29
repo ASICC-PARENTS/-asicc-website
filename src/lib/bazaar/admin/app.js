@@ -697,7 +697,7 @@ function manualOrderModal(parentId,values={}){
   '<label class="field">'+t('안내 언어','Langue')+'<select id="manual-lang"><option value="ko">한국어</option><option value="fr">Français</option></select></label>'+
   '<label class="field">'+t('주문자','Nom')+'<input id="manual-name" maxlength="100" value="'+esc(values.name??original?.name)+'"'+(original?' readonly':'')+'></label>'+
   '<label class="field">'+t('전화번호','Téléphone')+'<input type="tel" id="manual-phone" maxlength="40" value="'+esc(values.phone??original?.phone)+'"'+(original?' readonly':'')+'></label>'+
-  '<label class="field">'+t('이메일 (선택)','E-mail (facultatif)')+'<input type="email" id="manual-email" maxlength="200" value="'+esc(values.email??original?.email)+'"'+(original?' readonly':'')+'></label>'+
+  '<label class="field">'+t('이메일 (선택)','E-mail (facultatif)')+'<input type="email" id="manual-email" maxlength="200" value="'+esc(values.email??original?.email)+'"'+(original?.email?' readonly':'')+'></label>'+
   '<label class="field">'+t('전달 사항 (선택)','Remarque (facultative)')+'<textarea id="manual-note" maxlength="500">'+esc(values.pickupNote)+'</textarea></label></div>'+
   '<h3>'+t('상품 및 수량','Produits et quantités')+'</h3>'+inputs+'<p id="manual-total" role="status"></p><div id="manual-errors" role="alert"></div>',
   '<button class="btn primary" data-action="manual-order-review" data-id="'+esc(original?.id)+'">'+t('확인','Vérifier')+'</button>'+
