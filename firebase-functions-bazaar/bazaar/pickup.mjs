@@ -10,7 +10,7 @@ export function pickupOrderView(order,record){
   const remaining=items.reduce((sum,item)=>sum+Math.max(0,item.ordered-item.delivered),0);
   const received=items.reduce((sum,item)=>sum+item.delivered,0);
   const discrepancy=items.some(item=>item.delivered>item.ordered)||(record?.items||[]).some(item=>item.qty>0&&!items.some(row=>row.id===item.id));
-  return {id:order.id,ref:order.orderRef,name:order.name,phoneLast4:String(order.phone||'').replace(/\D/g,'').slice(-4),buyerNote:order.pickupNote||'',eligible,discrepancy,orderRevision:order.revision??0,revision:record?.revision??0,items,remaining,received,status:discrepancy||!eligible?'blocked':remaining===0?'complete':received?'partial':'pending',note:record?.note||'',followupDate:record?.followupDate||'',updatedAt:record?.updatedAt||null};
+  return {id:order.id,ref:order.orderRef,name:order.name,phoneLast4:String(order.phone||'').replace(/\D/g,'').slice(-4),phone:String(order.phone||''),email:String(order.email||''),buyerNote:order.pickupNote||'',eligible,discrepancy,orderRevision:order.revision??0,revision:record?.revision??0,items,remaining,received,status:discrepancy||!eligible?'blocked':remaining===0?'complete':received?'partial':'pending',note:record?.note||'',followupDate:record?.followupDate||'',updatedAt:record?.updatedAt||null};
 }
 export function pickupNext(order,old,input,actor,now,fail){
   const view=pickupOrderView(order,old);
