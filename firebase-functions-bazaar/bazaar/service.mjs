@@ -846,7 +846,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         });
         const totalCents=orderTotal(items);
         const linked=parentId?parent.data():null;
-        const contact=linked?{name:linked.name,phone:linked.phone,email:linked.email||'',lang:linked.lang==='fr'?'fr':'ko'}:{};
+        const contact=linked?{name:linked.name,phone:linked.phone,email:linked.email||buyer.email,lang:linked.lang==='fr'?'fr':'ko'}:{};
         const orderRef=allocateOrderRef(tx,sequence,event);
         const order={...buyer,...contact,id:ref.id,eventId,eventSnapshot:event,orderRef,source,
           ...(parentId?{parentId,parentOrderRef:parent.data().orderRef}:{}),createdBy:req.auth.uid,
