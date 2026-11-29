@@ -1401,7 +1401,7 @@ function rerender(){
  if(page==='pickup'){
   app.innerHTML=eventHead()+tabs()+'<section class="tabbody" id="pickup-panel"></section>';
   if(selectedEvent()?.status==='draft'){app.querySelector('#pickup-panel').textContent=language('발행된 행사만 픽업을 관리할 수 있습니다.','Seuls les événements publiés peuvent être gérés.');return;}
-  mountPickup(app.querySelector('#pickup-panel'),{request,eventId:selectedEvent().id,fr});return;
+  mountPickup(app.querySelector('#pickup-panel'),{request,eventId:selectedEvent().id,fr,guestUrl:new URL(root.dataset.base.replace(/admin\/$/,'pickup/')+'?event='+encodeURIComponent(selectedEvent().id),location.origin).href});return;
  }
  if(page==='settlement'){
   if(selectedEvent()?.status==='draft'){renderEstimate();return;}
