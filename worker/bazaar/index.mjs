@@ -16,7 +16,7 @@ const maxAdminJson = 1_000_000;
 const maxPublicJson = 24_000;
 const maxPhoto = 4 * 1024 * 1024;
 const localUrl = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/;
-const routeNames = new Set(['bazaarPublic', 'bazaarCreateOrder', 'bazaarBuyerAction', 'bazaarAdmin']);
+const routeNames = new Set(['bazaarPublic', 'bazaarCreateOrder', 'bazaarBuyerAction', 'bazaarAdmin', 'bazaarPickup']);
 const designOrigin = 'https://design-asicc-ui.asicc-integration-test.pages.dev';
 const integrationOrigin = 'https://asicc-integration-test.pages.dev';
 const pickupTestOrigin = 'https://feat-pickup-management.asicc-integration-test.pages.dev';
@@ -191,7 +191,7 @@ export default {
       const {service,photos}=dependencies(env,url.origin,ctx,pilot);
       const auth = name === 'bazaarAdmin' ? await authenticate(request, env) : undefined;
       const data = await readData(request, name, url);
-      if(prelaunchReadOnly&&name==='bazaarAdmin'&&!pilot&&!permitsDraftSetup(data))
+      if(prelaunchReadOnly&&(name==='bazaarPickup'||name==='bazaarAdmin'&&!pilot&&!permitsDraftSetup(data)))
         return json({error:{code:'failed-precondition',message:'운영 데이터는 현재 읽기 전용입니다.'}},412,cors);
       if(env.BAZAAR_MODE==='production'&&name==='bazaarAdmin'&&(data.op==='seed'||!publicOpen&&!pilot&&data.op==='publishDraft'))
         return json({error:{code:'failed-precondition',message:'운영 공개 설정을 확인해 주세요.'}},412,cors);
