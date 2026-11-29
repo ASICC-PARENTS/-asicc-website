@@ -1,5 +1,6 @@
 import {partialRefundRequest,partialRefundRef,normalizeRefundAccount,publicRefundRequest,reservePartialRefund,reserveRegisteredPartialRefunds} from './partial-refunds.mjs';
 import {orderPaymentSummary} from './order-payments.mjs';
+import {pickupAdmin} from './pickup.mjs';
 import {validRefundIban} from './iban.mjs';
 import {defaultPaymentHours,personalTransferDeadline,validPickupEnd} from './payment-window.mjs';
 import {orderTermsVersion} from './order-terms.mjs';
@@ -447,6 +448,10 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     const selectedEventId=data.eventId||initialEvent.eventId;
     const eventRef=projects.doc(selectedEventId);
     const products=projectProducts(selectedEventId);
+    if(op==='pickupList'||op==='pickupCommit'){
+      if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
+      return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,fail:(code,message)=>{throw new HttpsError(code,message);}});
+    }
     if(op==='getHomePopup')return {popup:(await readHomePopup()).settings};
     if(op==='saveHomePopup'){
       const clean=data.popup?.image2?null:normalizeHomePopup(data.popup);
