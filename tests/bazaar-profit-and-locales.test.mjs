@@ -158,3 +158,18 @@ test('order Excel includes per-order active and canceled items with quantities i
   assert.equal(get(false,'canceled')[2][0][2],'');
   assert.equal(get(false,'canceled')[2][0][5],0);
 });
+
+
+test('pickup contacts group exact normalized numbers and email, and sort visible orders',async()=>{
+ const app=await read('../src/lib/bazaar/admin/pickup.js');
+ const source=app.slice(app.indexOf(' const phoneKey='),app.indexOf(' const displayDate='));
+ const rows=[{id:'a',name:'A',ref:'BZ010003',phone:'+33 6 12 34 56 78',phoneLast4:'5678',email:'A@EXAMPLE.TEST',remaining:2,status:'pending'},{id:'b',name:'B',ref:'BZ010001',phone:'06 12 34 56 78',phoneLast4:'5678',email:'a@example.test',remaining:5,status:'pending'},{id:'c',name:'C',ref:'BZ010002',phone:'07 11 11 56 78',phoneLast4:'5678',email:'other@example.test',remaining:1,status:'pending'}];
+ const get=(sort,query='')=>Function('rows','sort','query','filter','fr','t',source+';return orderedRows().map(r=>[r.id,contactKey(r)])')(rows,sort,query,'open',false,(ko)=>ko);
+ assert.deepEqual(get('phone-asc').map(r=>r[0]),['b','a','c']);
+ assert.equal(get('phone-asc')[0][1],get('phone-asc')[1][1]);
+ assert.notEqual(get('phone-asc')[0][1],get('phone-asc')[2][1]);
+ assert.deepEqual(get('email-asc','a@example.test').map(r=>r[0]),['b','a']);
+ assert.deepEqual(get('qty-desc').map(r=>r[0]),['b','a','c']);
+ assert.match(app,/pickup-qty-pair/);assert.match(app,/data-pickup-group/);
+ assert.match(app,/placeholder="—" data-pickup-qty/);
+});

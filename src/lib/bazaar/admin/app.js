@@ -10,6 +10,7 @@ import {formatParisDateTime,formatParisPaymentDeadline,formatParisPickupRange} f
 import {displayIban,validRefundIban} from '../../../../firebase-functions-bazaar/bazaar/iban.mjs';
 import {orderIntakeLocked,orderIntakeState} from '../../../../firebase-functions-bazaar/bazaar/order-intake.mjs';
 import {evidenceControls} from './evidence';
+import {mountPickup} from './pickup';
 
 (function(){'use strict';
 const root=document.querySelector('#approved-admin');
@@ -196,7 +197,7 @@ function refreshIntakeHeader(event=selectedEvent(),force=false){
   head.outerHTML=eventHead(event,head.dataset.eventSummary==='true');
 }
 window.setInterval(()=>refreshIntakeHeader(),1000);
-function tabs(){return '<nav class="tabs" aria-label="'+adminText('관리 탭')+'"><a href="'+link('products')+'" class="'+(page==='products'?'active':'')+'">제품관리</a><a href="'+link('orders')+'" class="'+(page==='orders'?'active':'')+'">주문관리</a><a href="'+link('settlement')+'" class="'+(page==='settlement'?'active':'')+'">정산관리</a></nav>'}
+function tabs(){return '<nav class="tabs" aria-label="'+adminText('관리 탭')+'"><a href="'+link('products')+'" class="'+(page==='products'?'active':'')+'">제품관리</a><a href="'+link('orders')+'" class="'+(page==='orders'?'active':'')+'">주문관리</a><a href="'+link('settlement')+'" class="'+(page==='settlement'?'active':'')+'">정산관리</a>'+ (selectedEvent()?.status!=='draft'?'<a href="'+link('pickup')+'" class="'+(page==='pickup'?'active':'')+'">'+language('픽업관리','Retraits')+'</a>':'')+'</nav>'}
 function banner(msg,cls=''){return '<div class="notice '+cls+'">'+msg+'</div>'}
 function modal(title,caption,body,foot){$('#modal-title').textContent=adminText(title);$('#modal-caption').textContent=adminText(caption||'');$('#modal-body').innerHTML=body;$('#modal-foot').innerHTML=foot||'<button class="btn neutral" data-action="close">닫기</button>';const footer=$('#modal-foot');const primary=[...footer.children].filter(el=>el.matches('.primary'));footer.prepend(...primary);$('#modal').hidden=false;if($('#column-list'))enableColumnDrag();}
 const modalWrap=$('#modal'),modalPanel=modalWrap.querySelector('.modal'),modalHandle=modalPanel.querySelector('.modal-h');
@@ -1396,6 +1397,11 @@ function rerender(){
   else {renderOrders();applyColumns();restoreSheet();app.querySelector('.tabbody')?.insertAdjacentHTML('afterbegin',orderViewTabs());}
   app.querySelector('.tabbody')?.insertAdjacentHTML('afterbegin','<div class="actions" style="justify-content:flex-end;margin-bottom:8px"><button type="button" class="btn neutral" data-action="refresh-orders">'+language('주문 목록 새로고침','Actualiser la liste des commandes')+'</button></div>');
   const ev=selectedEvent();const bar=document.createElement('div');bar.className='footbar';bar.innerHTML='<div class="actions"><button class="btn neutral" data-action="refresh-orders">새로고침</button><button class="btn neutral" data-action="csv-orders">주문 CSV 다운로드</button><button class="btn neutral" data-action="order-list-excel">'+language('주문 목록 Excel','Commandes (Excel)')+'</button></div>'+(canReconcile()&&ev.status!=='draft'&&!ev.raw.reconciledAt?'<button class="btn danger" data-action="finalize-unpaid">최종 입금 대조 · 미입금 일괄 취소</button>':'');app.querySelector('.tabbody').append(bar);
+ }
+ if(page==='pickup'){
+  app.innerHTML=eventHead()+tabs()+'<section class="tabbody" id="pickup-panel"></section>';
+  if(selectedEvent()?.status==='draft'){app.querySelector('#pickup-panel').textContent=language('발행된 행사만 픽업을 관리할 수 있습니다.','Seuls les événements publiés peuvent être gérés.');return;}
+  mountPickup(app.querySelector('#pickup-panel'),{request,eventId:selectedEvent().id,fr,guestUrl:new URL(root.dataset.base.replace(/admin\/$/,'pickup/')+'?event='+encodeURIComponent(selectedEvent().id),location.origin).href});return;
  }
  if(page==='settlement'){
   if(selectedEvent()?.status==='draft'){renderEstimate();return;}
