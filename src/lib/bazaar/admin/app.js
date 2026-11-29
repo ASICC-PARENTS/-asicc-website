@@ -112,6 +112,10 @@ async function load(){
   for(const doc of documents){
    selectedEvent().poDrafts[doc.vendor]=doc.lines.map(({priceCents,amountCents,...line})=>({...line,unit:line.unit==='박스'&&line.per===1&&!line.manual?'EA':poUnitLabel(line.unit),price:priceCents/100,amount:amountCents/100}));
    selectedEvent().poMeta[doc.vendor]={...doc.info,revision:doc.revision,confirmed:doc.confirmed,savedAt:doc.updatedAt};
+   if(!current()&&!doc.confirmed){
+    const byId=new Map(demands().map(row=>[row.id,row]));
+    for(const line of selectedEvent().poDrafts[doc.vendor]){const demand=byId.get(line.id);if(!line.manual&&demand?.originalNames.includes(line.name))line.name=demand.ko;}
+   }
   }
   eventFinancialRecord=await request('eventFinancials',{eventId:selectedEvent().id});
  }
@@ -1140,7 +1144,8 @@ function demands(){
   const supplierKey=vendor==='K커머셜'?'k':vendor==='누리커넥트'?'n':'u';
   const orderUnit=snapshot?.purchaseUnit||(Number(pack)===1?(p?.purchaseUnit||'EA'):'BOX');
   const id=[item[3],supplierKey,pack,buy].join('-');
-  const row=records.get(id)||{id,ko:item[0],vendor,pack,purchaseUnit:orderUnit,buy:buy/100,ordered:0,revenue:0};
+  const row=records.get(id)||{id,ko:current()?item[0]:(p?.ko||item[0]),originalNames:[],vendor,pack,purchaseUnit:orderUnit,buy:buy/100,ordered:0,revenue:0};
+  if(!row.originalNames.includes(item[0]))row.originalNames.push(item[0]);
   row.ordered+=item[1];
   row.revenue=finance(row.revenue+item[1]*item[2]);
   records.set(id,row);
