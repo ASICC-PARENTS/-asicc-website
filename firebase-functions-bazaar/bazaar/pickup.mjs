@@ -28,12 +28,13 @@ export function pickupNext(order,old,input,actor,now,fail){
   return {eventId:order.eventId,orderId:order.id,revision:view.revision+1,orderRevision:view.orderRevision,items:view.items.map(item=>({id:item.id,qty:item.delivered+(quantities.get(item.id)||0)})),note:input.note.trim(),followupDate:input.followupDate,updatedAt:now,updatedBy:actor};
 }
 
-export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,now,fail}){
+export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,now,fail,authorize=async()=>{}}){
   const eventId=data.eventId;
   const records=db.collection('bazaarPickupRecords');
   function ensureEvent(active,archive){const event=active.data()||archive.data()?.event;if(!event||!['published','closed'].includes(event.status))fail('not-found','픽업 행사를 찾을 수 없습니다.');}
   if(op==='pickupList'){
     return db.runTransaction(async tx=>{
+      await authorize(tx);
       const [active,archive,orderDocs,recordDocs]=await Promise.all([tx.get(eventRef),tx.get(archiveRef),tx.get(orders.where('eventId','==',eventId)),tx.get(records.where('eventId','==',eventId))]);
       ensureEvent(active,archive);
       const byId=new Map(recordDocs.docs.map(doc=>[doc.data().orderId,doc.data()]));
@@ -44,6 +45,7 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
   const ids=data.orders.map(row=>row?.id);
   if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9]{15,40}$/.test(id))||new Set(ids).size!==ids.length)fail('invalid-argument','주문을 확인해 주세요.');
   return db.runTransaction(async tx=>{
+    await authorize(tx);
     const refs=ids.map(id=>records.doc(id));
     const [active,archive,...snapshots]=await Promise.all([tx.get(eventRef),tx.get(archiveRef),...ids.map(id=>tx.get(orders.doc(id))),...refs.map(ref=>tx.get(ref))]);
     ensureEvent(active,archive);
