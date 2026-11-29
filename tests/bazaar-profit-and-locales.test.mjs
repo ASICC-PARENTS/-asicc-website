@@ -123,3 +123,20 @@ test('legacy purchasing units infer EA for single-unit packs and preserve explic
   assert.match(app,/unit:p\.purchaseUnit/);
   assert.match(app,/snapshot\?\.purchaseUnit/);
 });
+
+
+test('purchase demand uses active event name but retains snapshot price, quantity and historical names',async()=>{
+  const app=await read('../src/lib/bazaar/admin/app.js');
+  const source=app.slice(app.indexOf('function demands(){'),app.indexOf('function vendors(){'));
+  const orders=[{items:[['불고기 소스',3,12,'sauce',{supplier:'K커머셜',packQty:2,boxPriceTtcCents:1600}]]}];
+  const event={products:[{id:'sauce',ko:'불고기 소스 2kg',pack:4,buy:30}]};
+  const get=historical=>Function('accepted','selectedEvent','current','finance',source+';return demands()')(()=>orders,()=>event,()=>historical,n=>Math.round(n*100)/100)[0];
+  const row=get(false);
+  assert.equal(row.ko,'불고기 소스 2kg');
+  assert.deepEqual(row.originalNames,['불고기 소스']);
+  assert.equal(row.pack,2);assert.equal(row.buy,16);assert.equal(row.ordered,3);assert.equal(row.minimum,2);assert.equal(row.revenue,36);
+  assert.equal(orders[0].items[0][0],'불고기 소스');
+  assert.equal(get(true).ko,'불고기 소스');
+  assert.match(app,/if\(!current\(\)&&!doc\.confirmed\)/);
+  assert.match(app,/if\(!line\.manual&&demand\?\.originalNames\.includes\(line\.name\)\)line\.name=demand\.ko/);
+});
