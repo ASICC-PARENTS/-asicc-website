@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {partialRefundRequest,reservePartialRefund,normalizeRefundAccount,publicRefundRequest} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
+import {balanceRefundRequest,partialRefundRequest,reservePartialRefund,normalizeRefundAccount,publicRefundRequest} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
 import {renderOrderEmail} from '../firebase-functions-bazaar/bazaar/order-email.mjs';
 const items=[{id:'rice',titleKo:'쌀',titleFr:'Riz',qty:1,priceCents:2300}];
 const removed=[{id:'hotdog',titleKo:'비건 핫도그',titleFr:'Hot-dog végétalien',qty:2,priceCents:2000}];
@@ -41,4 +41,23 @@ test('partial refund email uses bilingual change table and protected refund link
   assert.ok(mail.text.includes('/'+lang+'/bazaar/remboursement/?id='+original.id+'&request='+request.id+'#token='+original.buyerToken));
   assert.ok(!mail.text.includes(valid.iban));assert.match(mail.html,/40[,.]00/);
  }
+});
+
+test('balance requests include overpayment, historical correction, canceled orders and exclude zero balances',()=>{
+ const paid={...original,items,totalCents:2300,originalTotalCents:6300,email:'fixture@example.test',canceledItems:removed};
+ const request=balanceRefundRequest(paid,at);
+ assert.equal(request.estimatedCents,4000);assert.equal(request.items.length,1);
+ assert.equal(balanceRefundRequest({...paid,bankConfirmedAt:null},at),null);
+ assert.equal(balanceRefundRequest({...paid,reservedRefundCents:4000},at),null);
+ const canceled={...paid,canceledAt:at};
+ const cancellation=balanceRefundRequest(canceled,at);
+ assert.equal(cancellation.estimatedCents,6300);assert.equal(cancellation.totalCents,0);
+ const writes=[],ref={collection:name=>({doc:id=>name+'/'+id})},tx={create:(p,v)=>writes.push(v),update:(p,v)=>writes.push(v)};
+ assert.equal(reservePartialRefund(tx,ref,canceled,{...cancellation,account:normalizeRefundAccount(valid)},null,at,0),6300);
+ assert.equal(writes[0].status,'pending');assert.equal(publicRefundRequest(canceled,cancellation,null).currentItems.length,0);
+ const overpaid={...paid,originalTotalCents:2300,canceledItems:[],depositedCents:2800};
+ const excess=balanceRefundRequest(overpaid,at);
+ assert.equal(excess.estimatedCents,500);assert.equal(excess.items.length,0);
+ const rendered=renderOrderEmail({order:{...overpaid,lang:'ko'},type:'refundRequest',site:'https://test.example.test',change:{requestId:excess.id,estimatedCents:500,previousTotalCents:2300}});
+ assert.match(rendered.text,/반환 필요액/);assert.match(rendered.html,/5[,.]00/);assert.ok(!rendered.text.includes('취소된 상품'));
 });

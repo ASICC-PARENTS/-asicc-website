@@ -10,7 +10,7 @@ function memoryDb(initial={}) {
   const values=new Map(Object.entries(structuredClone(initial)));
   let tail=Promise.resolve();
   const snapshot=ref=>({id:ref.id,ref,exists:values.has(ref.path),data:()=>structuredClone(values.get(ref.path))});
-  const doc=path=>({path,id:path.split('/').at(-1),get:async()=>snapshot(doc(path)),set:async(v,{merge=false}={})=>write(path,v,merge)});
+  const doc=path=>({path,id:path.split('/').at(-1),collection:name=>({doc:id=>doc(path+'/'+name+'/'+id)}),get:async()=>snapshot(doc(path)),set:async(v,{merge=false}={})=>write(path,v,merge)});
   const write=(path,value,merge)=>values.set(path,structuredClone(merge?{...values.get(path),...value}:value));
   return {doc,collection:path=>({doc:id=>doc(`${path}/${id}`),where:(field,operator,value)=>({limit:count=>({get:async()=>({docs:[...values.keys()].filter(key=>key.startsWith(path+'/')&&values.get(key)[field]===value).slice(0,count).map(key=>snapshot(doc(key)))})})})}),getAll:async(...refs)=>refs.map(snapshot),values,
     runTransaction(fn){
@@ -260,4 +260,30 @@ test('selected custom bilingual copy is persisted only on selected manual job; d
   assert.equal(f.db.values.has('bazaarOutbox/'+anotherOrder+'_pickup'),false);
   f.untouched();
  }
+});
+
+test('refund RIB preview is read-only, stale preview rejected, selected order only captured exactly once',async()=>{
+ const f=fixture();const path='bazaarOrders/'+orderId;
+ const paid={...originalOrder,bankConfirmedAt:when(-5000),depositedCents:1400,refundedCents:50,reservedRefundCents:100,buyerToken:'a'.repeat(64)};
+ await f.db.doc(path).set(paid);
+ const call=(op,extra={})=>createMailAdmin(f.db,f.mail).admin(op,{eventId,orderId,...extra},'test-admin',envelope);
+ const candidates=await call('mailRefundCandidates',{ids:[orderId,anotherOrder]});
+ assert.equal(candidates.rows.length,1);assert.equal(candidates.rows[0].amountCents,400);
+ const before=structuredClone([...f.db.values]);
+ const preview=await call('mailRefundPreview',{override:{introKo:'custom'}});
+ assert.equal(preview.amountCents,400);assert.deepEqual([...f.db.values],before);
+ await assert.rejects(call('mailRefundSend',{confirm:true,expectedEmail:paid.email,fingerprint:preview.fingerprint,override:{introKo:'different'}}),{code:'failed-precondition'});
+ await f.db.doc(path).set({depositedCents:1500},{merge:true});
+ await assert.rejects(call('mailRefundSend',{confirm:true,expectedEmail:paid.email,fingerprint:preview.fingerprint,override:{introKo:'custom'}}),{code:'failed-precondition'});
+ await f.db.doc(path).set(paid);
+ const data={confirm:true,expectedEmail:paid.email,fingerprint:preview.fingerprint,override:{introKo:'custom'}};
+ const sent=await call('mailRefundSend',data);assert.equal(sent.status,'sent');assert.equal(f.calls.length,1);
+ const order=f.db.values.get(path),key=order.partialRefundIds[0];
+ assert.equal(order.reservedRefundCents,100);assert.equal(order.refundedCents,50);
+ assert.equal(f.db.values.get(path+'/partialRefundRequests/'+key).estimatedCents,400);
+ assert.equal(f.db.values.get('bazaarOutbox/'+sent.jobId).template.introKo,'custom');
+ assert.equal((await call('mailRefundSend',data)).status,'sent');assert.equal(f.calls.length,1);
+ assert.equal(f.get(anotherJob).status,'queued');
+ await f.db.doc(path+'/partialRefundRequests/'+key).set({account:{iban:'synthetic'},status:'registered'},{merge:true});
+ assert.equal((await call('mailRefundCandidates',{ids:[orderId]})).rows.length,0);
 });

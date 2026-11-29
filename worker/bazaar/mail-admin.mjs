@@ -2,11 +2,12 @@ import {mailKinds,policyMode} from './mail-policy.mjs';
 import { createHash } from 'node:crypto';
 import { BazaarError } from '../../firebase-functions-bazaar/bazaar/service.mjs';
 import { eligibleReminder, mailFields, manualReminderWindow } from './mail.mjs';
+import {balanceRefundRequest,partialRefundRef} from '../../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
 import {orderPaymentSummary} from '../../firebase-functions-bazaar/bazaar/order-payments.mjs';
 import {latestTransferCutoff} from '../../firebase-functions-bazaar/bazaar/order-intake.mjs';
 
 const choices = ['manual','auto'];
-const manualTypes=Object.keys(mailKinds).filter(kind=>!['orderChanged','additionalPayment','refundCompleted','partialRefund'].includes(kind));
+const manualTypes=Object.keys(mailKinds).filter(kind=>!['orderChanged','additionalPayment','refundCompleted','partialRefund','refundRequest'].includes(kind));
 const audiences = ['unpaid','confirmed','canceled','valid'];
 const idPattern = /^[a-z0-9-]{12,60}$/;
 const orderPattern = /^[a-zA-Z0-9]{15,40}$/;
@@ -44,7 +45,7 @@ function matchesManual(order,eventId,type,audience,excludeReported) {
   return !order.canceledAt;
 }
 
-const transactionKinds=['orderChanged','additionalPayment','refundCompleted','partialRefund'];
+const transactionKinds=['orderChanged','additionalPayment','refundCompleted','partialRefund','refundRequest'];
 const storedType=kind=>['buyerCancel','adminCancel'].includes(kind)?'cancel':kind;
 function directEligible(kind,order,event,policy,record){
   if(!order?.email||!Object.hasOwn(mailKinds,kind)||policyMode(policy,kind)==='off')return false;
@@ -55,6 +56,7 @@ function directEligible(kind,order,event,policy,record){
     &&manualReminderWindow(order,event,Date.now());
   if(kind==='refundCompleted')return record?.change?.amountCents>0&&!!record.change.at;
   if(kind==='additionalPayment')return !order.canceledAt&&record?.change?.amountCents>0&&orderPaymentSummary(order).additionalDue===record.change.amountCents;
+  if(kind==='refundRequest'){const p=orderPaymentSummary(order);return !!order.bankConfirmedAt&&order.partialRefundIds?.includes(record?.change?.requestId)&&p.refundDue-p.reservedRefund===record?.change?.estimatedCents&&(order.revision||0)===record?.change?.revision;}
   if(kind==='partialRefund')return !order.canceledAt&&!!record?.change?.requestId&&order.partialRefundIds?.includes(record.change.requestId);
   if(kind==='orderChanged')return !!record?.change&&!order.canceledAt;
   return !order.canceledAt;
@@ -128,6 +130,68 @@ export function createMailAdmin(db,mail) {
     const eventId=data.eventId;
     if(!idPattern.test(eventId??''))throw bad('바자회 행사를 확인해 주세요.');
     const policyRef=policies.doc(eventId);
+    // A preview is read-only. The confirmed individual send is tied to the exact preview
+    // (recipient, amount, order revision, current template and item list).
+    if(['mailRefundCandidates','mailRefundPreview','mailRefundSend'].includes(op)){
+      const candidate=async (tx,doc)=>{
+        const order=doc.data();
+        if(order?.eventId!==eventId)return null;
+        const refund=balanceRefundRequest(order,now());
+        if(!refund)return null;
+        const refs=(order.partialRefundIds||[]).map(key=>partialRefundRef(doc.ref,key));
+        const requests=await Promise.all(refs.map(ref=>tx.get(ref)));
+        if(requests.some(r=>r.data()?.status==='registered'&&r.data()?.account))return null;
+        const jobId=order.id+'_refundRequest-'+refund.id;
+        const job=await tx.get(outbox.doc(jobId));
+        const existing=requests.find(r=>r.id===refund.id)?.data();
+        if(existing?.account||['reserved','superseded'].includes(existing?.status))return null;
+        return {order,refund,requests,job,jobId,existing};
+      };
+      if(op==='mailRefundCandidates'){
+        const ids=Array.isArray(data.ids)?[...new Set(data.ids)]:[];
+        if(ids.length>30||ids.some(id=>!orderPattern.test(id)))throw bad('주문을 확인해 주세요.');
+        return db.runTransaction(async tx=>{
+          const docs=await Promise.all(ids.map(id=>tx.get(orders.doc(id))));
+          const rows=await Promise.all(docs.map(doc=>candidate(tx,doc)));
+          return {rows:rows.filter(Boolean).map(({order,refund,job})=>({id:order.id,ref:order.orderRef,name:order.name,email:order.email,amountCents:refund.estimatedCents,
+            status:job.data()?.status||null,reason:refund.items.length?'changed':'overpayment'}))};
+        });
+      }
+      if(!orderPattern.test(data.orderId??''))throw bad('주문을 확인해 주세요.');
+      const result=await db.runTransaction(async tx=>{
+        const [doc,policy,financial]=await Promise.all([tx.get(orders.doc(data.orderId)),tx.get(policyRef),tx.get(db.doc('bazaarEventFinancials/'+eventId))]);
+        const row=await candidate(tx,doc);
+        if(!row||financial.data()?.finalizedAt||policyMode(policy.data(),'refundRequest')==='off')throw conflict('환불 대상이 아니거나 이미 RIB가 등록되었습니다.');
+        const {order,refund,requests,job,jobId,existing}=row;
+        const override=Object.fromEntries(['subjectKo','subjectFr','introKo','introFr'].map(key=>[key,String(data.override?.[key]??'').trim().slice(0,key.startsWith('subject')?150:2500)]).filter(([,value])=>value));
+        const template={...policy.data()?.templates?.refundRequest,...override};
+        const change={requestId:refund.id,estimatedCents:refund.estimatedCents,previousTotalCents:refund.previousTotalCents,
+          canceledItems:refund.items,items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,revision:refund.revision};
+        const fingerprint=createHash('sha256').update(JSON.stringify([order.id,order.email,order.lang,order.name,change,template])).digest('hex');
+        if(op==='mailRefundPreview'){
+          const preview=message({...order,...change,id:'preview',buyerToken:'preview-only'},'refundRequest',order.eventSnapshot||{},template,change);
+          return {subject:preview.subject,text:preview.text,html:preview.html,fingerprint,email:order.email,amountCents:refund.estimatedCents,status:job.data()?.status||null};
+        }
+        if(data.confirm!==true||data.fingerprint!==fingerprint||data.expectedEmail!==order.email)throw conflict('미리 보기 이후 내용이 변경되었습니다. 다시 미리 보기를 확인하세요.');
+        if(job.exists)return {jobId,status:job.data().status,existing:true};
+        if(!mail.canSend()||typeof message!=='function')throw conflict('현재 이메일 발송 서버를 사용할 수 없습니다.');
+        // Supersede only unregistered older links; never alter financial ledger or registered RIBs.
+        for(const previous of requests)if(previous.id!==refund.id&&previous.data()?.status==='awaitingAccount'&&!previous.data()?.account)tx.update(previous.ref,{status:'superseded'});
+        if(!existing){
+          tx.create(partialRefundRef(doc.ref,refund.id),refund);
+          tx.update(doc.ref,{partialRefundIds:[...new Set([...(order.partialRefundIds||[]),refund.id])]});
+        }
+        const requestedAt=now();
+        tx.create(job.ref,{...mailFields('refundRequest',requestedAt),type:'refundRequest',eventId,orderId:order.id,change,template,
+          createdAt:requestedAt,requestedAt,attempts:0,mode:'manual',manualBy:uid,explicitDirect:true,expectedEmail:order.email});
+        return {jobId};
+      });
+      if(op==='mailRefundPreview')return result;
+      if(!result.existing)await mail.deliver(result.jobId,message);
+      const saved=(await outbox.doc(result.jobId).get()).data();
+      return {jobId:result.jobId,status:saved?.status||'queued',lastError:saved?.lastError??null,
+        deliveryUncertain:saved?.deliveryUncertain===true,method:saved?.providerId==='captured'?'capture':saved?.providerId?'Brevo':null};
+    }
     if(op==='mailCheckDelivery'){
       if(!mailPattern.test(data.id??''))throw bad('메일 기록을 확인해 주세요.');
       const ref=outbox.doc(data.id),record=(await ref.get()).data();

@@ -377,7 +377,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const request=requestSnap.data(),refund=refundSnap.data();
         if(!request||request.eventId!==o.eventId)throw new HttpsError('permission-denied','환불 요청을 찾을 수 없습니다.');
         if(action==='refundAccountView')return {request:publicRefundRequest(o,request,refund)};
-        if(request.status==='reserved'||refund||o.canceledAt)throw new HttpsError('failed-precondition','이미 처리 중인 환불입니다. 협회에 문의해 주세요.');
+        if(['reserved','superseded'].includes(request.status)||refund||(o.canceledAt&&!request.balanceRequest))throw new HttpsError('failed-precondition','이미 처리 중인 환불입니다. 협회에 문의해 주세요.');
         const account=normalizeRefundAccount(req.data);
         if(!account)bad('예금주, IBAN, BIC 및 확인 여부를 확인해 주세요.');
         await requireOpenAccounting(tx,o.eventId);
@@ -457,7 +457,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     }
     if(op==='mailPreview'){
       const eventId=s(data.eventId),type=s(data.type);
-      if(!validEventId(eventId)||!['receipt','confirmed','buyerCancel','adminCancel','reminderFinal','bulkCancel','pickup','other','orderChanged','additionalPayment','refundCompleted','partialRefund'].includes(type))bad('이메일 미리보기 종류와 행사를 확인해 주세요.');
+      if(!validEventId(eventId)||!['receipt','confirmed','buyerCancel','adminCancel','reminderFinal','bulkCancel','pickup','other','orderChanged','additionalPayment','refundCompleted','partialRefund','refundRequest'].includes(type))bad('이메일 미리보기 종류와 행사를 확인해 주세요.');
       const [active,draft,archive]=await db.getAll(eventRef,eventDrafts.doc(eventId),eventArchives.doc(eventId));
       const event=active.data()?.eventId===eventId?active.data():draft.data()?.event||archive.data()?.event;
       if(!event)throw new HttpsError('not-found','해당 행사를 찾을 수 없습니다.');
@@ -480,7 +480,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         return {subject,text};
       }
       const template=message(order,['buyerCancel','adminCancel'].includes(type)?'cancel':type,selected?.eventSnapshot||event,tpl,
-        type==='refundCompleted'?{amountCents:100,at:now()}:type==='additionalPayment'?{amountCents:100}:type==='partialRefund'?{requestId:'preview-only',estimatedCents:500,previousTotalCents:1150,canceledItems:[{titleKo:'예시 취소 상품',titleFr:'Article annulé exemple',qty:1,priceCents:500}],bankConfirmed:false}:{});
+        type==='refundCompleted'?{amountCents:100,at:now()}:type==='additionalPayment'?{amountCents:100}:['partialRefund','refundRequest'].includes(type)?{requestId:'preview-only',estimatedCents:500,previousTotalCents:1150,canceledItems:[{titleKo:'예시 취소 상품',titleFr:'Article annulé exemple',qty:1,priceCents:500}],bankConfirmed:false}:{});
       return {subject:template.subject,text:template.text};
     }
     if (typeof op==='string' && op.startsWith('mail') && mailAdmin) return mailAdmin(op,data,req.auth.uid,message);
