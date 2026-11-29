@@ -795,6 +795,23 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         return {revision:revision+1};
       });
     }
+    if(op==='restoreAdditionalContact'){
+      const id=s(data.id),eventId=s(data.eventId);
+      if(!validEventId(eventId)||!/^[a-zA-Z0-9]{15,40}$/.test(id)||data.confirm!==true)bad('추가 주문을 확인해 주세요.');
+      const ref=orders.doc(id);
+      return db.runTransaction(async tx=>{
+        const child=(await tx.get(ref)).data();
+        if(child?.eventId!==eventId||child.source!=='additional'||child.canceledAt||!child.parentId||child.email)
+          throw new HttpsError('failed-precondition','연결된 이메일 미등록 추가 주문만 복구할 수 있습니다.');
+        const parent=(await tx.get(orders.doc(child.parentId))).data();
+        if(parent?.eventId!==eventId||parent.orderRef!==child.parentOrderRef||parent.name!==child.name||
+          s(parent.phone).replace(/\D/g,'')!==s(child.phone).replace(/\D/g,'')||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s(parent.email))||parent.email.length>200)
+          throw new HttpsError('failed-precondition','원 주문의 고객 정보가 일치하지 않습니다.');
+        tx.update(ref,{email:parent.email,lang:parent.lang==='fr'?'fr':'ko',contactRestoredAt:now(),contactRestoredBy:req.auth.uid});
+        return {email:parent.email,restored:true};
+      });
+    }
     if(op==='createManualOrder'){
       const eventId=s(data.eventId),source=s(data.source),parentId=s(data.parentId);
       const requestId=s(data.requestId);
@@ -810,7 +827,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(existing.exists){
           const order=existing.data();
           if(order.requestFingerprint!==fingerprint)throw new HttpsError('already-exists','같은 요청 번호에 다른 주문이 있습니다.');
-          return {id:order.id,orderRef:order.orderRef,totalCents:order.totalCents};
+          return {id:order.id,orderRef:order.orderRef,totalCents:order.totalCents,hasEmail:!!order.email};
         }
         const event=active.data();
         assertOrderEvent(event,eventId);
@@ -828,17 +845,19 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
           return orderItem(product,id,qty);
         });
         const totalCents=orderTotal(items);
+        const linked=parentId?parent.data():null;
+        const contact=linked?{name:linked.name,phone:linked.phone,email:linked.email||'',lang:linked.lang==='fr'?'fr':'ko'}:{};
         const orderRef=allocateOrderRef(tx,sequence,event);
-        const order={...buyer,id:ref.id,eventId,eventSnapshot:event,orderRef,source,
+        const order={...buyer,...contact,id:ref.id,eventId,eventSnapshot:event,orderRef,source,
           ...(parentId?{parentId,parentOrderRef:parent.data().orderRef}:{}),createdBy:req.auth.uid,
           requestFingerprint:fingerprint,buyerToken:token,createdAt:now(),paymentDeadline:personalTransferDeadline(now(),event),paymentHours:event.paymentHours??defaultPaymentHours,items,originalItems:items,originalTotalCents:totalCents,totalCents,
           transferReportedAt:null,bankConfirmedAt:null,canceledAt:null,reminder3At:null,reminderFinalAt:null};
         tx.create(ref,order);
         snapshots.forEach((snapshot,i)=>tx.update(snapshot.ref,{soldQty:FieldValue.increment(items[i].qty)}));
-        if(buyer.email)await queue(tx,ref.id,'receipt',{eventId});
-        return {id:ref.id,orderRef,totalCents};
+        if(order.email)await queue(tx,ref.id,'receipt',{eventId});
+        return {id:ref.id,orderRef,totalCents,hasEmail:!!order.email};
       });
-      if(buyer.email)await deliver(`${result.id}_receipt`).catch(error=>console.error('Bazaar receipt delivery failed',error));
+      if(result.hasEmail)await deliver(`${result.id}_receipt`).catch(error=>console.error('Bazaar receipt delivery failed',error));
       return result;
     }
     if(op==='orderCorrections'||op==='correctOrder'){
