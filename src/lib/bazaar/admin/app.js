@@ -667,6 +667,7 @@ function orderTools(order){
   buttons+='<button class="btn primary" data-action="order-correct" data-id="'+esc(order.id)+'">'+language('주문 수정 / 부분 취소','Modifier / annuler partiellement')+'</button>';
   buttons+='<button class="btn neutral" data-action="manual-order" data-id="'+esc(order.id)+'">'+language('추가 주문','Commande complémentaire')+'</button>';
  }
+ if(order.source==='additional'&&order.parentOrderRef&&!order.email&&order.status!=='canceled')buttons+='<button class="btn neutral" data-action="restore-additional-contact" data-id="'+esc(order.id)+'">'+language('기존 주문 이메일 복구','Récupérer l’e-mail de la commande liée')+'</button>';
  if(order.hasPartialRefundRequests)buttons+='<button class="btn neutral" data-action="partial-refund-requests" data-id="'+esc(order.id)+'">'+language('RIB 접수 / 환불 요청','Demandes de remboursement / RIB')+'</button>';
  if(order.bankConfirmedAt)buttons+='<button class="btn neutral" data-action="refund-open" data-id="'+esc(order.id)+'">'+language('환불 등록','Remboursement')+'</button>';
  if(order.bankConfirmedAt)buttons+='<button class="btn neutral" data-action="order-payments" data-id="'+esc(order.id)+'">'+(fr?'Paiements et remboursements':'입금·환불 기록')+'</button>';
@@ -694,15 +695,16 @@ function manualOrderModal(parentId,values={}){
   (original?'':'<option value="phone">'+t('전화 주문','Commande téléphonique')+'</option>')+
   '<option value="additional">'+t('추가 구매','Commande complémentaire')+'</option></select></label>'+
   '<label class="field">'+t('안내 언어','Langue')+'<select id="manual-lang"><option value="ko">한국어</option><option value="fr">Français</option></select></label>'+
-  '<label class="field">'+t('주문자','Nom')+'<input id="manual-name" maxlength="100" value="'+esc(values.name??original?.name)+'"></label>'+
-  '<label class="field">'+t('전화번호','Téléphone')+'<input type="tel" id="manual-phone" maxlength="40" value="'+esc(values.phone??original?.phone)+'"></label>'+
-  '<label class="field">'+t('이메일 (선택)','E-mail (facultatif)')+'<input type="email" id="manual-email" maxlength="200" value="'+esc(values.email)+'"></label>'+
+  '<label class="field">'+t('주문자','Nom')+'<input id="manual-name" maxlength="100" value="'+esc(values.name??original?.name)+'"'+(original?' readonly':'')+'></label>'+
+  '<label class="field">'+t('전화번호','Téléphone')+'<input type="tel" id="manual-phone" maxlength="40" value="'+esc(values.phone??original?.phone)+'"'+(original?' readonly':'')+'></label>'+
+  '<label class="field">'+t('이메일 (선택)','E-mail (facultatif)')+'<input type="email" id="manual-email" maxlength="200" value="'+esc(values.email??original?.email)+'"'+(original?.email?' readonly':'')+'></label>'+
   '<label class="field">'+t('전달 사항 (선택)','Remarque (facultative)')+'<textarea id="manual-note" maxlength="500">'+esc(values.pickupNote)+'</textarea></label></div>'+
   '<h3>'+t('상품 및 수량','Produits et quantités')+'</h3>'+inputs+'<p id="manual-total" role="status"></p><div id="manual-errors" role="alert"></div>',
   '<button class="btn primary" data-action="manual-order-review" data-id="'+esc(original?.id)+'">'+t('확인','Vérifier')+'</button>'+
   '<button class="btn neutral" data-action="close">'+t('취소','Annuler')+'</button>');
  $('#manual-source').value=values.source??(original?'additional':'phone');
- $('#manual-lang').value=values.lang??(fr?'fr':'ko');
+ $('#manual-lang').value=values.lang??original?.lang??(fr?'fr':'ko');
+ if(original)$('#manual-lang').disabled=true;
  updateManualTotal();
 }
 function updateManualTotal(){
@@ -1910,6 +1912,7 @@ function handleModalAction(action,button){
   if(target){const sheet=target.closest('.sheet');if(sheet)sheet.scrollLeft=Math.max(0,target.offsetLeft-80);target.classList.add('invalid');target.focus?.();}
   if(row)row.style.outline='2px solid #b52c2c';return true;
  }
+ if(action==='restore-additional-contact'){run(button,async()=>{const order=store.orders.find(o=>o.id===id);if(!order||order.email||!order.parentOrderRef)return;if(!confirm(language('연결된 기존 주문의 이메일과 언어만 복구합니다. 메일은 발송하지 않습니다.','Récupérer uniquement l’e-mail et la langue de la commande liée. Aucun envoi.')))return;await request('restoreAdditionalContact',{id,eventId:selectedEvent().id,confirm:true});closeModal();await load();});return true;}
  if(action==='manual-order'&&canManageOrder()){manualOrderModal(id);return true;}
  if(action==='manual-order-review'&&canManageOrder()){reviewManualOrder(id);return true;}
  if(action==='manual-order-back'&&manualRequest){manualOrderModal(manualRequest.data.parentId,manualRequest.data);return true;}
