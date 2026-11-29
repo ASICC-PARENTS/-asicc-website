@@ -1,0 +1,71 @@
+name: Release EA and BOX purchase units with live settings preserved
+on:
+  push:
+    branches: [release/purchase-box-ea-20261129]
+    paths: ['.github/workflows/release-purchase-box-ea.yml']
+permissions:
+  contents: read
+concurrency:
+  group: asicc-production-purchase-box-ea-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Isolated tests only
+        run: |
+          node --test tests/bazaar-*.test.mjs
+          node worker/bazaar/production-smoke.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Isolated emulator checks
+        run: |
+          npm install --global firebase-tools@14 wrangler@4
+          firebase emulators:exec --only auth,firestore --project demo-asicc-bazaar --config firebase.bazaar.local.json "bash scripts/bazaar-ci-integration.sh"
+        env:
+          CI: 'true'
+          WRANGLER_SEND_METRICS: 'false'
+          FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
+      - name: Upload code-only version and verify settings before activation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: b941b206ccc2aad94ae9b83ada2bc889
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          node --input-type=module <<'JS'
+          import {writeFileSync} from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          import {isDeepStrictEqual} from 'node:util';
+          const base='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/workers/scripts/asicc-bazaar-api';
+          async function get(path){
+            const r=await fetch(base+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+            const j=await r.json(); if(!r.ok||!j.success) throw Error('Cloudflare metadata read failed: '+r.status);return j.result;
+          }
+          const active=async()=>{const d=(await get('/deployments')).deployments?.[0];if(d?.versions?.length!==1||d.versions[0].percentage!==100)throw Error('Unexpected active deployment');return d.versions[0].version_id;};
+          const old=await active();
+          const before=(await get('/versions/'+old)).resources;
+          if(!Array.isArray(before?.bindings)||!before.script_runtime?.compatibility_date)throw Error('Cannot verify existing runtime settings');
+          const vars=Object.fromEntries(before.bindings.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
+          if(vars.BAZAAR_MODE!=='production'||vars.FIREBASE_PROJECT_ID!=='asicc-member-space')throw Error('Unexpected production target');
+          if(before.bindings.some(x=>!['plain_text','secret_text','json'].includes(x.type)))throw Error('Unrecognized binding; refusing deployment');
+          const cfg={name:'asicc-bazaar-api',main:'index.mjs',compatibility_date:before.script_runtime.compatibility_date,compatibility_flags:before.script_runtime.compatibility_flags||[],keep_vars:true};
+          writeFileSync('worker/bazaar/wrangler.release.json',JSON.stringify(cfg));
+          const output=execFileSync('npx',['--yes','wrangler@4','versions','upload','--config','worker/bazaar/wrangler.release.json','--keep-vars','--message','EA and BOX purchase units'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
+          const m=output.match(/(?:Version ID|version ID):\s*([0-9a-f-]{36})/i);
+          if(!m)throw Error('Could not locate uploaded version; not activating');
+          const next=m[1], after=(await get('/versions/'+next)).resources;
+          const sorted=x=>x.bindings.slice().sort((a,b)=>a.name.localeCompare(b.name));
+          if(!isDeepStrictEqual(sorted(before),sorted(after))||!isDeepStrictEqual(before.script_runtime,after.script_runtime))throw Error('Live bindings or runtime would change; not activating');
+          if(await active()!==old)throw Error('Deployment changed concurrently; not activating');
+          execFileSync('npx',['--yes','wrangler@4','versions','deploy',next+'@100%','--config','worker/bazaar/wrangler.release.json','--yes'],{stdio:['ignore','pipe','pipe']});
+          if(await active()!==next)throw Error('Activation not confirmed');
+          console.log('Production code version activated; bindings and runtime unchanged: '+next);
+          JS
