@@ -578,9 +578,9 @@ function renderProductOrders(){
  $('#product-order-sort').value=store.productOrderSort;
 }
 function productOrderDetail(id){const p=productOrderRows().find(row=>row.id===id);if(!p)return;modal((fr?p.fr:p.ko)||p.ko||p.fr||'상품 주문 상세','주문 당시 판매가격으로 계산된 누적 매출',p.orders.length?p.orders.map(o=>'<div class="modal-row"><span><b>'+esc(o.name)+'</b><div class="muted tiny">'+esc(o.ref)+'</div></span><span>'+o.qty+(fr?' unité(s) · ':'개 · ')+money(o.amountCents/100)+'</span></div>').join(''):'<p>주문이 없는 상품입니다.</p>','<button class="btn neutral" data-action="close">닫기</button>')}
-function orderWorkbook(name,headers,rows){
+function orderWorkbook(name,headers,rows,widths={}){
  const book=XLSX.utils.book_new(),sheet=XLSX.utils.aoa_to_sheet([headers,...rows]);
- sheet['!cols']=headers.map(label=>({wch:Math.max(17,Math.min(42,label.length*2+6))}));
+ sheet['!cols']=headers.map((label,index)=>({wch:widths[index]??Math.max(17,Math.min(42,label.length*2+6))}));
  XLSX.utils.book_append_sheet(book,sheet,'ASICC');
  XLSX.writeFile(book,name+'.xlsx');
 }
@@ -600,13 +600,16 @@ function exportPickupOrders(){
 function exportOrderList(){
  const t=language;
  const quantity=items=>(items||[]).reduce((n,item)=>n+item.qty,0);
- orderWorkbook('ASICC-orders',[t('주문번호','Référence'),t('주문자','Nom'),t('최초 수량','Quantité initiale'),t('유효 수량','Quantité active'),
+ const name=item=> (fr?item.titleFr:item.titleKo)||item.titleKo||item.titleFr||'';
+ const active=order=>order.status==='canceled'?'':order.items.map(item=>((fr?item[4]?.titleFr:item[0])||item[0])+' × '+item[1]).join(' ; ');
+ const canceled=order=>(order.canceledItems||[]).map(item=>name(item)+' × '+item.qty).join(' ; ');
+ orderWorkbook('ASICC-orders',[t('주문번호','Référence'),t('주문자','Nom'),t('상품 주문내역','Articles commandés'),t('취소 상품내역','Articles annulés'),t('최초 수량','Quantité initiale'),t('유효 수량','Quantité active'),
   t('취소 수량','Quantité annulée'),t('최초 주문금액','Montant initial'),t('현재 주문금액','Montant actuel'),t('실제 입금','Encaissement'),
   t('환불 대기','Remboursement dû'),t('환불 완료','Remboursé'),t('실제 순입금','Solde net'),t('추가 입금','Complément dû'),t('결제 상태','État de paiement')],
-  filteredOrders().map(order=>{const p=order.payment;return [order.ref,order.name,quantity(order.originalItems),
+  filteredOrders().map(order=>{const p=order.payment;return [order.ref,order.name,active(order),canceled(order),quantity(order.originalItems),
    order.status==='canceled'?0:order.items.reduce((n,row)=>n+row[1],0),quantity(order.canceledItems),...[
     p?.original,p?.due,p?.deposited,p?.reservedRefund,p?.refunded,p?.net,order.bankConfirmedAt?p?.additionalDue:0,
-   ].map(n=>(n||0)/100),p?.state||order.status];}));
+   ].map(n=>(n||0)/100),p?.state||order.status];}),{2:80,3:65});
 }
 
 const orderColumns=['ref','name','date','deadline','phone','email','items','amount','refund','reported','paid','note','status','manage'];

@@ -140,3 +140,21 @@ test('purchase demand uses active event name but retains snapshot price, quantit
   assert.match(app,/if\(!current\(\)&&!doc\.confirmed\)/);
   assert.match(app,/if\(!line\.manual&&demand\?\.originalNames\.includes\(line\.name\)\)line\.name=demand\.ko/);
 });
+
+
+test('order Excel includes per-order active and canceled items with quantities in both languages',async()=>{
+  const app=await read('../src/lib/bazaar/admin/app.js');
+  const source=app.slice(app.indexOf('function exportOrderList(){'),app.indexOf('const orderColumns='));
+  const item=['불고기 소스 2kg',2,10,'sauce',{titleFr:'Sauce bulgogi 2 kg'}];
+  const canceled={titleKo:'총각김치',titleFr:'Kimchi de radis',qty:1};
+  const order={ref:'BZTEST',name:'Test',status:'confirmed',items:[item],originalItems:[{qty:2},canceled],canceledItems:[canceled],payment:{original:3000,due:2000,deposited:3000}};
+  const get=(fr,status)=>{let result;Function('language','fr','filteredOrders','orderWorkbook',source+';exportOrderList()')((ko,french)=>fr?french:ko,fr,()=>[{...order,status}],(...args)=>result=args);return result;};
+  const [,headers,rows,widths]=get(false,'confirmed');
+  assert.equal(headers[2],'상품 주문내역');assert.equal(headers[3],'취소 상품내역');
+  assert.deepEqual(rows[0].slice(0,7),['BZTEST','Test','불고기 소스 2kg × 2','총각김치 × 1',3,2,1]);
+  assert.equal(rows[0].length,headers.length);assert.equal(rows[0][7],30);assert.equal(rows[0][8],20);assert.ok(widths[2]>40);
+  assert.equal(get(true,'confirmed')[2][0][2],'Sauce bulgogi 2 kg × 2');
+  assert.equal(get(true,'confirmed')[2][0][3],'Kimchi de radis × 1');
+  assert.equal(get(false,'canceled')[2][0][2],'');
+  assert.equal(get(false,'canceled')[2][0][5],0);
+});
