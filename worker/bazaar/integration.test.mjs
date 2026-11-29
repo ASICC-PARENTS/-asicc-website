@@ -170,7 +170,8 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   const candidate=pickupList.orders.find(row=>row.id===confirmed.id);
   assert.equal(candidate.status,'pending');
   assert.equal(candidate.phoneLast4,'5678');
-  assert.equal(candidate.email,undefined);
+  assert.equal(candidate.email,buyer.email);
+  assert.equal(candidate.phone,buyer.phone);
   const line={id:productId,qty:1,confirmed:true};
   const input={id:confirmed.id,revision:candidate.revision,orderRevision:candidate.orderRevision,note:'',followupDate:'',items:[line]};
   await admin('pickupCommit',{eventId,confirm:true,orders:[{...input,items:[{...line,qty:2}]}]},400);
