@@ -57,7 +57,7 @@ function directEligible(kind,order,event,policy,record){
   if(kind==='refundCompleted')return record?.change?.amountCents>0&&!!record.change.at;
   if(kind==='additionalPayment')return !order.canceledAt&&record?.change?.amountCents>0&&orderPaymentSummary(order).additionalDue===record.change.amountCents;
   if(kind==='refundRequest'){const p=orderPaymentSummary(order);return !!order.bankConfirmedAt&&order.partialRefundIds?.includes(record?.change?.requestId)&&p.refundDue-p.reservedRefund===record?.change?.estimatedCents&&(order.revision||0)===record?.change?.revision;}
-  if(kind==='partialRefund')return !order.canceledAt&&!!record?.change?.requestId&&order.partialRefundIds?.includes(record.change.requestId);
+  if(kind==='partialRefund')return !order.bankConfirmedAt&&!order.canceledAt&&!!record?.change?.requestId&&order.partialRefundIds?.includes(record.change.requestId);
   if(kind==='orderChanged')return !!record?.change&&!order.canceledAt;
   return !order.canceledAt;
 }
@@ -164,9 +164,10 @@ export function createMailAdmin(db,mail) {
         if(!row||financial.data()?.finalizedAt||policyMode(policy.data(),'refundRequest')==='off')throw conflict('환불 대상이 아니거나 이미 RIB가 등록되었습니다.');
         const {order,refund,requests,job,jobId,existing}=row;
         const override=Object.fromEntries(['subjectKo','subjectFr','introKo','introFr'].map(key=>[key,String(data.override?.[key]??'').trim().slice(0,key.startsWith('subject')?150:2500)]).filter(([,value])=>value));
-        const template={...policy.data()?.templates?.refundRequest,...override};
+        const template={...(policy.data()?.templates?.refundRequest||policy.data()?.templates?.partialRefund),...override};
+        const payment=orderPaymentSummary(order);
         const change={requestId:refund.id,estimatedCents:refund.estimatedCents,previousTotalCents:refund.previousTotalCents,
-          canceledItems:refund.items,items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,revision:refund.revision};
+          canceledItems:refund.items,items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,depositedCents:payment.deposited,refundedCents:payment.refunded,reservedRefundCents:payment.reservedRefund,revision:refund.revision};
         const fingerprint=createHash('sha256').update(JSON.stringify([order.id,order.email,order.lang,order.name,change,template])).digest('hex');
         if(op==='mailRefundPreview'){
           const preview=message({...order,...change,id:'preview',buyerToken:'preview-only'},'refundRequest',order.eventSnapshot||{},template,change);
@@ -285,7 +286,7 @@ export function createMailAdmin(db,mail) {
           !job.change||!orderPattern.test(job.orderId)||!['queued','skipped'].includes(job.status)||job.sentAt||job.deliveryUncertain)
           throw conflict('아직 발송하지 않은 거래 이메일만 선택할 수 있습니다.');
         const order=(await tx.get(orders.doc(job.orderId))).data();
-        if(!order?.email||order.eventId!==eventId||policyMode(policy.data(),job.type)!=='manual')
+        if(!order?.email||order.eventId!==eventId||policyMode(policy.data(),job.type)!=='manual'||!directEligible(job.type,order,null,policy.data(),job))
           throw conflict('해당 종류의 수동 발송 설정 및 수신 이메일을 확인해 주세요.');
         if(job.mode==='manual'&&job.status==='queued')return {queued:true};
         const requestedAt=now();

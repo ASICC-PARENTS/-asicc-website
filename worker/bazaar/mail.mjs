@@ -25,7 +25,7 @@ function mailMatchesOrder(job,order){
   if(job.type==='confirmed')return !!order.bankConfirmedAt&&!order.canceledAt&&orderPaymentSummary(order).additionalDue===0;
   if(job.type==='additionalPayment')return !order.canceledAt&&job.change?.amountCents>0&&orderPaymentSummary(order).additionalDue===job.change.amountCents;
   if(job.type==='refundRequest'){const p=orderPaymentSummary(order);return !!order.bankConfirmedAt&&order.partialRefundIds?.includes(job.change?.requestId)&&p.refundDue-p.reservedRefund===job.change?.estimatedCents&&(order.revision||0)===job.change?.revision;}
-  if(job.type==='partialRefund')return !order.canceledAt&&!!job.change?.requestId&&order.partialRefundIds?.includes(job.change.requestId);
+  if(job.type==='partialRefund')return !order.bankConfirmedAt&&!order.canceledAt&&!!job.change?.requestId&&order.partialRefundIds?.includes(job.change.requestId);
   if(job.type==='orderChanged')return !order.canceledAt;
   return true;
 }

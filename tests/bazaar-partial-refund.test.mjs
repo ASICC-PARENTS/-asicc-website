@@ -61,3 +61,19 @@ test('balance requests include overpayment, historical correction, canceled orde
  const rendered=renderOrderEmail({order:{...overpaid,lang:'ko'},type:'refundRequest',site:'https://test.example.test',change:{requestId:excess.id,estimatedCents:500,previousTotalCents:2300}});
  assert.match(rendered.text,/반환 필요액/);assert.match(rendered.html,/5[,.]00/);assert.ok(!rendered.text.includes('취소된 상품'));
 });
+
+test('unified manual kinds follow policy and hide the legacy refund alias',async()=>{
+ const {mailKinds,manualMailKinds,policyMode}=await import('../worker/bazaar/mail-policy.mjs');
+ const modes=Object.fromEntries(Object.keys(mailKinds).map(k=>[k,'manual']));
+ assert.deepEqual(manualMailKinds({modes}),Object.keys(mailKinds).filter(k=>k!=='partialRefund'));
+ assert.equal(manualMailKinds({modes:{...modes,receipt:'auto',confirmed:'off',partialRefund:'off'}}).includes('refundRequest'),false);
+ assert.equal(policyMode({modes:{refundRequest:'off'}},'partialRefund'),'off');
+});
+test('reported but unconfirmed partial cancellation never sends a RIB link',()=>{
+ const order={...original,bankConfirmedAt:null,transferReportedAt:at,items,totalCents:2300};
+ for(const lang of ['ko','fr']){
+  const mail=renderOrderEmail({order:{...order,lang},type:'partialRefund',site:'https://test.example.test',change:{requestId:'fixture',estimatedCents:4000,previousTotalCents:6300,canceledItems:removed,bankConfirmed:false}});
+  assert.ok(!mail.text.includes('/bazaar/remboursement/'));
+  assert.ok(mail.text.includes(lang==='ko'?'실제 입금이 확인되지 않았습니다':'Le virement n’est pas encore confirmé'));
+ }
+});

@@ -122,7 +122,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const lang=order.lang==='fr'?'fr':'ko',t=(ko,fr)=>lang==='fr'?fr:ko;
   const eventName=t(event.nameKo,event.nameFr)||event.nameKo||event.nameFr||'';
   const [defaultTitle,introDefault,tone]=defaultMailCopy(type,lang);
-  const title=t(template.subjectKo,template.subjectFr)||defaultTitle;
+  const title=t(template.subjectKo,template.subjectFr)||(type==='partialRefund'&&!order.bankConfirmedAt&&(change.bankConfirmed===false||order.transferReportedAt)?t('주문 부분 취소 및 변경 안내','Annulation partielle et modification'):defaultTitle);
   const intro=t(template.introKo,template.introFr)||introDefault;
   const subject=(testMode?'[TEST] ':'')+'[ASICC] '+title+' · '+order.orderRef;
   const testNotice=testMode?t('ASICC 테스트 — 검수 주문이며 송금할 필요가 없습니다.',
@@ -235,12 +235,19 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
       [t('처리 상태','État'),state],
       [t('처리 일시','Date de traitement'),change.at?formatParisPaymentDeadline(change.at,lang):'']]);
   }
-  if(['partialRefund','refundRequest'].includes(type)&&change.requestId){
+  if(type==='partialRefund'&&!order.bankConfirmedAt&&!change.bankConfirmed){
+    const instruction=t('아직 실제 입금이 확인되지 않았습니다. 송금 전이라면 변경된 주문 금액을 송금해 주세요. 이미 송금하셨다면 입금 확인 후 필요한 경우 별도로 환불 안내를 드립니다.','Le virement n’est pas encore confirmé. Si vous n’avez pas payé, versez le nouveau montant. Si vous avez déjà payé, nous vous informerons après vérification si un remboursement est nécessaire.');
+    body.push(paragraph(instruction));plain.push('',instruction);
+  }else if(['partialRefund','refundRequest'].includes(type)&&change.requestId){
     const ribUrl=new URL('/'+lang+'/bazaar/remboursement/',site);
     ribUrl.searchParams.set('id',order.id);ribUrl.searchParams.set('request',change.requestId);
     if(pilot)ribUrl.searchParams.set('pilot','1');
     ribUrl.hash='token='+encodeURIComponent(order.buyerToken);
-    addFacts(t('환불 안내','Remboursement'),[[(type==='refundRequest'?t('반환 필요액','Montant à rembourser'):t('예상 환불액','Remboursement estimé')),eur(change.estimatedCents||0)],
+    addFacts(t('환불 안내','Remboursement'),[
+      [t('실제 입금 확인액','Montant effectivement encaissé'),Number.isFinite(change.depositedCents)?eur(change.depositedCents):''],
+      [t('기환불 금액','Déjà remboursé'),Number.isFinite(change.refundedCents)&&change.refundedCents>0?eur(change.refundedCents):''],
+      [t('환불 처리 중 금액','Remboursement en cours'),Number.isFinite(change.reservedRefundCents)&&change.reservedRefundCents>0?eur(change.reservedRefundCents):''],
+      [(type==='refundRequest'?t('반환 필요액','Montant à rembourser'):t('예상 환불액','Remboursement estimé')),eur(change.estimatedCents||0)],
       [t('상태','État'),order.bankConfirmedAt||change.bankConfirmed?t('계좌정보 등록 대기','Coordonnées bancaires en attente'):t('은행 입금 확인 대기','Virement à vérifier')]]);
     const instruction=type==='refundRequest'?t('아래 버튼에서 환불받으실 예금주명과 IBAN을 등록해 주세요. 계좌정보 확인 후 관리자가 환불을 진행합니다.','Enregistrez le titulaire du compte et votre IBAN ci-dessous. L’association effectuera le remboursement après vérification.'):t('실제 입금액을 확인한 후 환불이 필요한 차액을 확정합니다. 환불을 위해 아래 버튼에서 예금주명과 IBAN을 등록해 주세요.','Le remboursement sera déterminé après vérification du montant effectivement reçu. Veuillez enregistrer le titulaire du compte et votre IBAN via le bouton ci-dessous.');
     const label=t('환불 계좌정보 등록하기 (RIB)','Enregistrer mes coordonnées bancaires (RIB)');
