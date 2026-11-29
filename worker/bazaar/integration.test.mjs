@@ -176,7 +176,26 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
 
   await productRef.update({ manualLimit: 30 });
   const phone = await admin('createManualOrder', { ...buyer, requestId: id(), source: 'phone', email: '' });
-  const addition = await admin('createManualOrder', { ...buyer, requestId: id(), source: 'additional', parentId: phone.id });
+  await db.doc('bazaarOrders/'+phone.id).update({email:buyer.email,lang:'fr'});
+  const addition = await admin('createManualOrder', { ...buyer, email:'',lang:'ko', requestId: id(), source: 'additional', parentId: phone.id });
+  const additionRef=db.doc('bazaarOrders/'+addition.id);
+  const inherited=(await additionRef.get()).data();
+  assert.equal(inherited.email,buyer.email);
+  assert.equal(inherited.lang,'fr');
+  assert.equal(inherited.parentId,phone.id);
+  // Simulate the legacy missing contact without touching order items or payment.
+  await additionRef.update({email:'',lang:'ko'});
+  const legacyBefore=(await additionRef.get()).data();
+  await admin('restoreAdditionalContact',{id:addition.id,eventId,confirm:true});
+  const restored=(await additionRef.get()).data();
+  assert.equal(restored.email,buyer.email);
+  assert.equal(restored.lang,'fr');
+  assert.deepEqual(restored.items,legacyBefore.items);
+  assert.equal(restored.totalCents,legacyBefore.totalCents);
+  assert.equal(restored.bankConfirmedAt,legacyBefore.bankConfirmedAt);
+  await admin('restoreAdditionalContact',{id:addition.id,eventId,confirm:true},412);
+  // Preserve original phone-order fixture for the remaining tests.
+  await db.doc('bazaarOrders/'+phone.id).update({email:''});
   const correction = await admin('correctOrder', { id: phone.id, eventId, revision: 0, reason: 'Test correction',
     items: [{ id: productId, qty: 2 }], confirm: true });
   assert.equal(correction.totalCents, 900);
