@@ -1,13 +1,14 @@
 ---
-import {langPaths,type Lang} from '../../../i18n/ui';
+import { langPaths, type Lang } from '../../../i18n/ui';
 import '../../../lib/bazaar/admin/style.css';
 import '../../../lib/bazaar/admin/pickup.css';
-export const getStaticPaths=langPaths;
-const lang=Astro.params.lang as Lang;
+export const getStaticPaths = langPaths;
+const {lang} = Astro.params;
+
 const fr=lang==='fr';
 ---
 <!doctype html>
-<html lang={lang}>
+<html lang={lang as Lang}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>{fr?'ASICC · Retraits':'ASICC · 현장 픽업'}</title></head>
 <body>
 <div id="approved-admin" data-lang={lang}>
