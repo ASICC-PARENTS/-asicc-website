@@ -24,13 +24,15 @@ export const eligibleReminder = (order, event, policy, time) => order?.email && 
 function mailMatchesOrder(job,order){
   if(job.type==='confirmed')return !!order.bankConfirmedAt&&!order.canceledAt&&orderPaymentSummary(order).additionalDue===0;
   if(job.type==='additionalPayment')return !order.canceledAt&&job.change?.amountCents>0&&orderPaymentSummary(order).additionalDue===job.change.amountCents;
+  if(job.type==='refundRequest'){const p=orderPaymentSummary(order);return !!order.bankConfirmedAt&&order.partialRefundIds?.includes(job.change?.requestId)&&p.refundDue-p.reservedRefund===job.change?.estimatedCents&&(order.revision||0)===job.change?.revision;}
+  if(job.type==='partialRefund')return !order.bankConfirmedAt&&!order.canceledAt&&!!job.change?.requestId&&order.partialRefundIds?.includes(job.change.requestId);
   if(job.type==='orderChanged')return !order.canceledAt;
   return true;
 }
 function manualStillEligible(job,order,event,time){
   if(job.type==='cancel')return !!order.canceledAt&&['buyer','admin'].includes(order.cancelReason);
   if(job.type==='refundCompleted')return job.change?.amountCents>0&&!!job.change.at;
-  if(job.type==='confirmed')return mailMatchesOrder(job,order);
+  if(job.type==='confirmed'||job.type==='partialRefund'||job.type==='refundRequest')return mailMatchesOrder(job,order);
   if(job.type==='bulkCancel')return order.cancelReason==='unpaidFinalization';
   if(job.type==='reminderFinal')return manualReminderWindow(order,event,time)&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||!order.reminderFinalAt);
   return job.type==='other'||!order.canceledAt;
@@ -114,6 +116,11 @@ export function createMail(env, db, send = fetch) {
         ? await tx.get(db.doc(`bazaarEventProjects/${order.eventId}`)) : null;
       const policy = order?.eventId
         ? (await tx.get(db.doc(`bazaarMailPolicies/${order.eventId}`))).data() : undefined;
+      const ribRequest=['partialRefund','refundRequest'].includes(job.type)&&job.change?.requestId&&order
+        ? (await tx.get(db.doc(`bazaarOrders/${job.orderId}/partialRefundRequests/${job.change.requestId}`))).data():null;
+      if(['partialRefund','refundRequest'].includes(job.type)&&(!ribRequest||ribRequest.account||ribRequest.status!=='awaitingAccount')){
+        tx.update(ref,{status:'skipped',payload:null,...reschedule(job.type,null)});return null;
+      }
       if (directTestMail && (!Number.isFinite(Date.parse(order?.createdAt)) || Date.parse(order.createdAt) < testMailSince
         || !Number.isFinite(Date.parse(job.createdAt)) || Date.parse(job.createdAt) < testMailSince)) {
         tx.update(ref, {status:'skipped',lastError:'before-test-mail-activation',payload:null,...reschedule(job.type,null)});
@@ -181,7 +188,8 @@ export function createMail(env, db, send = fetch) {
         const [current,active,policy]=await db.getAll(db.doc(`bazaarOrders/${job.orderId}`),db.doc(`bazaarEventProjects/${job.eventId}`),
           db.doc(`bazaarMailPolicies/${job.eventId}`));
         const order=current.data();
-        const obsolete=!order||(job.explicitDirect&&job.expectedEmail!==order.email)||!autoMailAllowed(policy.data(),job,order)||!mailMatchesOrder(job,order)||(job.mode==='manual'?!manualStillEligible(job,order,active.data(),Date.now()):job.type==='reminderFinal'
+        const rib=['partialRefund','refundRequest'].includes(job.type)?(await db.doc(`bazaarOrders/${job.orderId}/partialRefundRequests/${job.change?.requestId}`).get()).data():null;
+        const obsolete=(['partialRefund','refundRequest'].includes(job.type)&&(!rib||rib.account||rib.status!=='awaitingAccount'))||!order||(job.explicitDirect&&job.expectedEmail!==order.email)||!autoMailAllowed(policy.data(),job,order)||!mailMatchesOrder(job,order)||(job.mode==='manual'?!manualStillEligible(job,order,active.data(),Date.now()):job.type==='reminderFinal'
           ? !eligibleReminder(current.data(),active.data(),policy.data(),Date.now())
           : job.type==='bulkCancel'&&(policy.data()?.bulkCancel!=='auto'||!order.canceledAt));
         if(directTestMail&&!approvedRecipient(order?.email)) result={skip:true,code:'test-recipient-not-approved'};

@@ -2,11 +2,11 @@ import {defaultMailCopy,renderOrderEmail} from '../../../../firebase-functions-b
 import {selectedMailCopy} from './mail-copy.mjs';
 import {matchesMailAudience} from './mail-audience.mjs';
 import { parisDeadline } from '../api';
-import {mailKinds,policyMode} from '../../../../worker/bazaar/mail-policy.mjs';
+import {mailKinds,policyMode,manualMailKinds,canonicalMailKind} from '../../../../worker/bazaar/mail-policy.mjs';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const types={receipt:'주문 접수',confirmed:'입금 확인',cancel:'주문 취소',bulkCancel:'미입금 취소',
-  buyerCancel:'고객 주문 취소',adminCancel:'운영진 주문 취소',orderChanged:'주문 변경',additionalPayment:'추가 송금',refundCompleted:'환불 완료',
+  buyerCancel:'고객 주문 취소',adminCancel:'운영진 주문 취소',orderChanged:'주문 변경',additionalPayment:'추가 송금',refundCompleted:'환불 완료',partialRefund:'부분 취소·환불 안내',refundRequest:'반환 필요·RIB 등록 안내',
   reminderFinal:'마감 안내',pickup:'수령 안내',other:'기타 안내',reminder3:'이전 3시간 알림',reported:'이전 송금 신고'};
 const states={queued:'대기',delayed:'지연',sending:'발송 중',sent:'발송 접수',failed:'실패',skipped:'발송 제외',
   canceled:'대기 취소',manualReserved:'OVH 발송 준비',manualSent:'OVH 발송 기록'};
@@ -119,7 +119,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     bulkCancel:t('최종 미입금 주문 취소 안내','Annulation pour non-paiement'),
     pickup:t('상품 수령 안내','Retrait des produits'),
     other:t('기타 공지','Autre annonce'),
-    orderChanged:t('주문 변경 안내','Commande modifiée'),additionalPayment:t('추가 송금 안내','Virement complémentaire'),refundCompleted:t('환불 완료 안내','Remboursement effectué'),
+    orderChanged:t('주문 변경 안내','Commande modifiée'),additionalPayment:t('추가 송금 안내','Virement complémentaire'),refundCompleted:t('환불 완료 안내','Remboursement effectué'),refundRequest:t('관리자 주문 취소·변경 및 환불 안내 (RIB 포함)','Annulation / modification et remboursement (RIB)'),
   };
   let ready=false, pending=false, cursor=null, messages=[], prepared=[], preparedOptions;
   const recipients=()=>[...new Set(prepared.map(row=>row.email.trim().toLowerCase()))].sort();
@@ -134,7 +134,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     }
   };
 
-  let templates={},lastBudget,tab='settings';
+  let templates={},lastBudget,tab='settings',activePolicy={},manualKind='';
   function chooseTab(name){
     tab=name;body.querySelectorAll('[data-mail-section]').forEach(section=>section.hidden=section.dataset.mailSection!==name);
     body.querySelectorAll('[data-mail-tab]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mailTab===name)));
@@ -174,7 +174,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     return Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,templates[kind]?.[key]?.trim()||value]));
   }
   function sampleMail(kind,lang,override={}){
-    return renderOrderEmail({type:renderKind(kind),order:{lang,id:'preview',buyerToken:'preview-only',orderRef:'ASICC-PREVIEW',name:lang==='fr'?'Client exemple':'예시 주문자',totalCents:2350,items:[{titleKo:'예시 상품 A',titleFr:'Produit exemple A',qty:2,priceCents:900},{titleKo:'예시 상품 B',titleFr:'Produit exemple B',qty:1,priceCents:550}],paymentDeadline:event.raw?.transferCutoff},event:event.raw||{},site:location.origin,template:{...templates[kind],...override},change:kind==='refundCompleted'?{amountCents:550}:kind==='additionalPayment'?{amountCents:550}:{}});
+    return renderOrderEmail({type:renderKind(kind),order:{lang,id:'preview',buyerToken:'preview-only',orderRef:'ASICC-PREVIEW',name:lang==='fr'?'Client exemple':'예시 주문자',totalCents:2350,items:[{titleKo:'예시 상품 A',titleFr:'Produit exemple A',qty:2,priceCents:900},{titleKo:'예시 상품 B',titleFr:'Produit exemple B',qty:1,priceCents:550}],paymentDeadline:event.raw?.transferCutoff},event:event.raw||{},site:location.origin,template:{...templates[kind],...override},change:kind==='refundCompleted'?{amountCents:550}:kind==='additionalPayment'?{amountCents:550}:['partialRefund','refundRequest'].includes(kind)?{requestId:'preview-only',previousTotalCents:4350,estimatedCents:2000,bankConfirmed:true,depositedCents:4350,canceledItems:[{titleKo:'예시 취소 상품',titleFr:'Article annulé exemple',qty:2,priceCents:1000}]}:{}});
   }
   function samplePreview(kind,override={}){
     return ['ko','fr'].map(lang=>{
@@ -238,7 +238,8 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     messages=append?[...messages,...data.messages]:data.messages;
     const b=data.budget;
     lastBudget=b;
-    templates=data.policy.templates||{};
+    templates={...data.policy.templates};activePolicy=data.policy;
+    if(!templates.refundRequest&&templates.partialRefund)templates.refundRequest=templates.partialRefund;
     const previous=body.querySelector('[data-mail-manual]');
     const upcoming=[data.nextReminderAt,...messages.map(m=>m.dueAt)].filter(Boolean).sort()[0];
     const due=messages.filter(m=>['queued','delayed','sending'].includes(m.status)).length;
@@ -252,12 +253,34 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
       <section data-mail-section="history">
       <p>불러온 이력의 대기 ${due}건 · 실패 ${failed}건 · 다음 예정 ${upcoming?esc(parisDeadline(upcoming,'ko')):'—'}</p>
       <div class="actions"><input data-history-search placeholder="${t('주문번호, 이름, 이메일','Référence, nom ou e-mail')}"><input data-history-from type="date"><input data-history-to type="date"><select data-history-type><option value="">${t('모든 종류','Tous les types')}</option>${Object.entries(kinds).map(([id,label])=>'<option value="'+id+'">'+esc(label)+'</option>').join('')}</select><select data-history-state><option value="">${t('모든 상태','Tous les états')}</option>${Object.entries(states).map(([id,label])=>'<option value="'+id+'">'+esc(label)+'</option>').join('')}</select>${button('history-excel','Excel')}</div><div data-history-list></div>
-      <div class="actions">${cursor?button('more','이력 더 보기'):''}${button('refresh','새로고침')}</div></section><section data-mail-section="manual"><div data-transaction-manual></div><div data-mail-manual></div></section>`;
+      <div class="actions">${cursor?button('more','이력 더 보기'):''}${button('refresh','새로고침')}</div></section><section data-mail-section="manual"><label class="field">${t('안내 종류','Type de message')} <select data-unified-kind>${manualMailKinds(activePolicy).map(kind=>'<option value="'+kind+'">'+esc(kinds[kind])+'</option>').join('')}</select></label><p data-manual-empty hidden>${t('수동 발송 가능 유형이 없습니다.','Aucun type manuel actif.')}</p><div data-refund-manual></div><div data-transaction-manual></div><div data-mail-manual></div></section>`;
     if(previous)body.querySelector('[data-mail-manual]').replaceWith(previous);
     else initManual();
-    renderPrepared();displayManualCopy();syncManualSelection();chooseTab(tab);drawHistory();syncMailSwitches();renderTransactionManual(data.policy);
+    renderPrepared();displayManualCopy();syncManualSelection();chooseTab(tab);drawHistory();syncMailSwitches();await selectManualKind();
   }
 
+  async function selectManualKind(){
+    const selector=body.querySelector('[data-unified-kind]');
+    const available=manualMailKinds(activePolicy);
+    manualKind=available.includes(manualKind)?manualKind:available[0]||'';
+    selector.value=manualKind;selector.disabled=!available.length||prepared.length>0;
+    body.querySelector('[data-manual-empty]').hidden=!!manualKind;
+    const refund=manualKind==='refundRequest',transaction=['orderChanged','additionalPayment','refundCompleted'].includes(manualKind);
+    body.querySelector('[data-refund-manual]').hidden=!refund;
+    body.querySelector('[data-transaction-manual]').hidden=!transaction&&!refund;
+    body.querySelector('[data-mail-manual]').hidden=!manualKind||refund||transaction;
+    if(refund)await renderRefundManual(activePolicy);
+    if(transaction||refund)renderTransactionManual(activePolicy);
+    if(!refund&&!transaction&&manualKind){
+      const fields=body.querySelector('[data-manual-form]').elements;
+      if(fields.type.value!==manualKind||!prepared.length){fields.type.value=manualKind;fields.type.dispatchEvent(new Event('change'));}
+    }
+  }
+  panel.addEventListener('change',e=>{
+    if(!e.target.matches('[data-unified-kind]'))return;
+    manualKind=e.target.value;
+    void selectManualKind().catch(error=>{feedback.textContent=error.message;});
+  });
   const parisDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris',dateStyle:'short'});
   const timestamp=new Intl.DateTimeFormat(fr?'fr-FR':'ko-KR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'medium'});
   function historyResults(){
@@ -266,7 +289,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
    return messages.filter(row=>{
     const when=row.sentAt||row.manualSentAt||row.createdAt;
     const day=when?parisDate.format(new Date(when)):'';
-    return (!value('type')||value('type')===row.type)&&(!value('state')||value('state')===row.status)
+    return (!value('type')||value('type')===canonicalMailKind(row.type))&&(!value('state')||value('state')===row.status)
      &&(!value('from')||day>=value('from'))&&(!value('to')||day<=value('to'))
      &&[row.orderRef,row.name,row.email].join(' ').toLowerCase().includes(search);
    }).sort((a,b)=>String(b.sentAt||b.manualSentAt||b.createdAt||'').localeCompare(String(a.sentAt||a.manualSentAt||a.createdAt||'')));
@@ -284,20 +307,60 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     '</section>').join('')||t('발송 이력이 없습니다.','Aucun envoi.');
   }
   panel.addEventListener('input',event=>{if(event.target.matches('[data-history-search],[data-history-from],[data-history-to],[data-history-type],[data-history-state]'))drawHistory();});
+  let refundRows=[],refundPreview=null,transactionPreview=null;
+  const eur=cents=>new Intl.NumberFormat(fr?'fr-FR':'ko-KR',{style:'currency',currency:'EUR'}).format(cents/100);
+  async function renderRefundManual(policy){
+    const target=body.querySelector('[data-refund-manual]');refundPreview=null;refundRows=[];
+    if(policyMode(policy,'refundRequest')==='off'){target.innerHTML='<p>'+t('반환 필요 RIB 이메일 발송이 꺼져 있습니다.','Les demandes de RIB sont désactivées.')+'</p>';return;}
+    target.innerHTML='<h3>'+t('반환 필요 고객 · 개별 수동 발송','Soldes à rembourser · envoi individuel')+'</h3><p>'+t('실제 입금 확인 및 미등록 반환 필요액이 있는 주문만 표시됩니다. RIB 등록 완료 건은 제외합니다.','Commandes encaissées avec solde à rembourser non enregistré. RIB déjà reçu exclu.')+'</p>';
+    const ids=orders.filter(o=>o.bankConfirmedAt&&o.payment?.refundDue>o.payment?.reservedRefund).map(o=>o.id);
+    for(let i=0;i<ids.length;i+=30){
+      const result=await action('mailRefundCandidates',{ids:ids.slice(i,i+30)});refundRows.push(...result.rows);
+    }
+    target.innerHTML+='<div class="sheet"><table><thead><tr><th>'+t('주문번호','Référence')+'</th><th>'+t('주문자 / 이메일','Client / e-mail')+'</th><th>'+t('사유','Motif')+'</th><th>'+t('반환 필요액','À rembourser')+'</th><th>'+t('발송 상태','Envoi')+'</th><th></th></tr></thead><tbody>'+refundRows.map(row=>'<tr><td>'+esc(row.ref)+'</td><td>'+esc(row.name)+'<br><small>'+esc(row.email)+'</small></td><td>'+t(row.reason==='changed'?'주문 변경·취소':'초과 입금',row.reason==='changed'?'Modification / annulation':'Trop-perçu')+'</td><td>'+esc(eur(row.amountCents))+'</td><td>'+esc(row.status?states[row.status]||row.status:t('미발송','Non envoyé'))+'</td><td><button type="button" class="btn neutral" data-mail="refund-select" data-id="'+esc(row.id)+'">'+t('선택','Sélectionner')+'</button></td></tr>').join('')+'</tbody></table></div>'+
+      '<p>'+t('대상 '+refundRows.length+'건','Commandes : '+refundRows.length)+'</p><div data-refund-editor hidden></div>';
+  }
+  function pickRefund(id){
+    const row=refundRows.find(r=>r.id===id);if(!row)return;
+    refundPreview=null;
+    const editor=body.querySelector('[data-refund-editor]');editor.hidden=false;editor.dataset.id=id;
+    editor.innerHTML='<h4>'+esc(row.ref)+' · '+esc(row.name)+' · '+esc(eur(row.amountCents))+'</h4><p>'+esc(row.email)+'</p>'+
+      '<fieldset class="field"><legend>'+t('발송 문구 선택','Texte du message')+'</legend><label><input type="radio" name="refund-copy-mode" value="default" checked> '+t('기본 발송 문구','Texte par défaut')+'</label><label><input type="radio" name="refund-copy-mode" value="custom"> '+t('개별 발송 문구','Texte personnalisé')+'</label></fieldset><div data-refund-fields hidden>'+
+      Object.entries(effectiveCopy('refundRequest')).map(([key,value])=>'<label class="field">'+esc(({subjectKo:'한국어 제목',introKo:'한국어 안내',subjectFr:'Objet français',introFr:'Texte français'})[key])+'<textarea maxlength="'+(key.startsWith('subject')?150:2500)+'" data-refund-copy="'+key+'">'+esc(value)+'</textarea></label>').join('')+'</div>'+
+      '<div class="actions">'+button('refund-preview',t('실제 발송 메일 미리 보기','Aperçu du message réel'))+'<button type="button" class="btn primary" data-mail="refund-send" disabled>'+t('선택 주문자 1명에게 즉시 발송','Envoyer maintenant à ce client')+'</button></div><div data-refund-preview hidden></div>';
+    const invalidate=()=>{refundPreview=null;editor.querySelector('[data-mail=refund-send]').disabled=true;editor.querySelector('[data-refund-preview]').hidden=true;};
+    editor.oninput=invalidate;editor.onchange=e=>{if(e.target.name==='refund-copy-mode')editor.querySelector('[data-refund-fields]').hidden=e.target.value!=='custom';invalidate();};
+  }
+  function refundOverride(editor){
+    if(editor.querySelector('[name=refund-copy-mode]:checked')?.value!=='custom')return {};
+    const override=Object.fromEntries([...editor.querySelectorAll('[data-refund-copy]')].map(el=>[el.dataset.refundCopy,el.value.trim()]));
+    if(Object.values(override).some(value=>!value))throw new Error(t('제목과 안내 문구를 모두 입력해 주세요.','Renseignez tous les champs.'));
+    return override;
+  }
   function renderTransactionManual(policy){
-    const options=messages.filter(row=>['orderChanged','additionalPayment','refundCompleted'].includes(row.type)&&
-     ['queued','skipped'].includes(row.status)&&row.email&&policyMode(policy,row.type)==='manual'&&!(row.mode==='manual'&&row.status==='queued'));
-    const target=body.querySelector('[data-transaction-manual]');
-    if(!options.length){target.replaceChildren();return;}
+    const options=messages.filter(row=>(manualKind==='refundRequest'?row.type==='partialRefund':row.type===manualKind)&&
+     ['queued','skipped'].includes(row.status)&&row.email&&(row.type!=='partialRefund'||!orders.find(o=>o.id===row.orderId)?.bankConfirmedAt)&&policyMode(policy,row.type)==='manual'&&!(row.mode==='manual'&&row.status==='queued'));
+    const target=body.querySelector('[data-transaction-manual]');transactionPreview=null;
+    if(!options.length){target.innerHTML='<p>'+t('발송 가능한 거래 이메일이 없습니다.','Aucun message admissible.')+'</p>';return;}
     target.innerHTML='<h3>'+t('주문 변경·추가 송금·환불 메일','Messages de modification, complément et remboursement')+'</h3>'+
      '<label class="field">'+t('거래별 이메일','Message par opération')+'<select data-transaction-job>'+options.map(row=>
-     '<option value="'+esc(row.id)+'">'+esc((row.orderRef||'—')+' · '+kinds[row.type]+' · '+(row.createdAt?timestamp.format(new Date(row.createdAt)):''))+'</option>').join('')+
-     '</select></label><div class="actions">'+button('transaction-send',t('이메일 보내기 (1통)','Envoyer un e-mail (1)'))+
+     '<option value="'+esc(row.id)+'">'+esc((row.orderRef||'—')+' · '+(kinds[canonicalMailKind(row.type)]||types[row.type])+' · '+(row.createdAt?timestamp.format(new Date(row.createdAt)):''))+'</option>').join('')+
+     '</select></label><div data-transaction-copy></div><div class="actions">'+'<button type="button" class="btn neutral" data-mail="transaction-send" disabled>'+t('이메일 보내기 (1통)','Envoyer un e-mail (1)')+'</button>'+
      button('transaction-preview',t('미리보기','Aperçu'))+'</div><pre data-transaction-preview hidden></pre>';
+    const choice=target.querySelector('[data-transaction-job]');
+    const copyArea=target.querySelector('[data-transaction-copy]');
+    const drawCopy=()=>{
+      const row=options.find(item=>item.id===choice.value);
+      copyArea.replaceChildren();if(row?.type!=='partialRefund')return;
+      copyArea.innerHTML='<fieldset class="field"><legend>'+t('발송 문구 선택','Choix du texte')+'</legend><label><input type="radio" name="transaction-copy-mode" value="default" checked> '+t('기본 발송 문구','Texte par défaut')+'</label><label><input type="radio" name="transaction-copy-mode" value="custom"> '+t('개별 발송 문구','Texte personnalisé')+'</label></fieldset><div data-transaction-fields hidden>'+Object.entries(effectiveCopy(row.type)).map(([key,value])=>'<label class="field">'+esc(({subjectKo:'한국어 제목',introKo:'한국어 안내',subjectFr:'Objet français',introFr:'Texte français'})[key])+'<textarea maxlength="'+(key.startsWith('subject')?150:2500)+'" data-transaction-field="'+key+'">'+esc(value)+'</textarea></label>').join('')+'</div>';
+      copyArea.onchange=e=>{if(e.target.name==='transaction-copy-mode')copyArea.querySelector('[data-transaction-fields]').hidden=e.target.value!=='custom';};
+    };
+    const reset=()=>{transactionPreview=null;target.querySelector('[data-mail=transaction-send]').disabled=true;target.querySelector('[data-transaction-preview]').hidden=true;};
+    choice.addEventListener('change',()=>{reset();drawCopy();});copyArea.addEventListener('input',reset);copyArea.addEventListener('change',reset);drawCopy();
   }
   function initManual() {
     body.querySelector('[data-mail-manual]').innerHTML=`<h3>${t('수동 발송 · Brevo 또는 OVH','Envoi manuel · Brevo ou OVH')}</h3><form data-manual-form class="form-grid">
-      <label class="field">안내 종류 ${select('type',['reminderFinal','bulkCancel','pickup','other','receipt','confirmed','buyerCancel','adminCancel'].map(kind=>[kind,kinds[kind]]))}</label>
+      <label class="field" hidden>안내 종류 ${select('type',['reminderFinal','bulkCancel','pickup','other','receipt','confirmed','buyerCancel','adminCancel'].map(kind=>[kind,kinds[kind]]))}</label>
       <label class="field">대상 ${select('audience',[['unpaid','미입금'],['valid','전체 유효 주문'],['confirmed','입금 확인'],['canceled','취소 주문']])}</label>
       <label><input name="excludeReported" type="checkbox" checked> 송금 신고 완료 제외</label>
       <label class="field" data-notice-label>기타 안내 제목 <input name="notice" maxlength="80"></label>
@@ -332,6 +395,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     master.indeterminate=count>0&&count<boxes.length;
     master.disabled=!boxes.length||prepared.length>0||pending;
     form.querySelector('[data-mail-count]').textContent=t('선택 '+count+' / '+boxes.length+'건',count+' / '+boxes.length+' sélectionnées');
+    const unified=body.querySelector('[data-unified-kind]');if(unified)unified.disabled=prepared.length>0||pending||!manualMailKinds(activePolicy).length;
     const prepare=form.querySelector('[data-mail=prepare-selected]');
     prepare.textContent=t('선택한 '+count+'건 발송 준비','Préparer '+count+' commande(s)');
     prepare.disabled=!count||prepared.length>0||pending;
@@ -383,14 +447,37 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     pending=true;control.disabled=true;feedback.textContent='';syncManualSelection();
     try{
       if(control.dataset.mailJob){const result=await jobAction(control,request,eventId,fr);if(result){await load();feedback.textContent=dispatchFeedback(result,fr);}}
+      if(click==='refund-select')pickRefund(control.dataset.id);
+      if(click==='refund-preview'||click==='refund-send'){
+        const editor=body.querySelector('[data-refund-editor]'),orderId=editor.dataset.id,override=refundOverride(editor);
+        if(click==='refund-preview'){
+          refundPreview=null;editor.querySelector('[data-mail=refund-send]').disabled=true;
+          const preview=await action('mailRefundPreview',{orderId,override});
+          refundPreview={...preview,orderId,override};
+          const target=editor.querySelector('[data-refund-preview]');target.hidden=false;
+          target.innerHTML='<p><strong>'+esc(preview.subject)+'</strong><br>'+esc(preview.email)+' · '+esc(eur(preview.amountCents))+'</p><p>'+t('실제 이메일 디자인 · 미리 보기 링크는 작동하지 않습니다.','Aperçu du message · liens de démonstration inactifs.')+'</p><iframe title="'+t('이메일 미리 보기','Aperçu e-mail')+'" sandbox="" style="width:100%;height:680px;border:1px solid #ccc;background:white"></iframe>';
+          target.querySelector('iframe').srcdoc=preview.html;
+          editor.querySelector('[data-mail=refund-send]').disabled=!!preview.status;
+          if(preview.status)feedback.textContent=t('이미 발송 기록이 있습니다. 발송 이력에서 확인해 주세요.','Un envoi existe déjà. Consultez l’historique.');
+        }else{
+          if(!refundPreview||refundPreview.orderId!==orderId||JSON.stringify(override)!==JSON.stringify(refundPreview.override))throw new Error(t('먼저 미리 보기를 확인해 주세요.','Vérifiez d’abord l’aperçu.'));
+          if(!confirm(refundPreview.email+' · '+eur(refundPreview.amountCents)+' · '+t('이 고객에게 1통을 즉시 발송할까요?','Envoyer un seul message maintenant ?')))return;
+          const result=await action('mailRefundSend',{orderId,override,fingerprint:refundPreview.fingerprint,expectedEmail:refundPreview.email,confirm:true});
+          await load();feedback.textContent=dispatchFeedback(result,fr);
+        }
+      }
       if(click==='transaction-send'||click==='transaction-preview'){
         const row=messages.find(item=>item.id===body.querySelector('[data-transaction-job]').value);
         if(!row)return;
+        const copyMode=body.querySelector('[name="transaction-copy-mode"]:checked')?.value;
+        const override=copyMode==='custom'?Object.fromEntries([...body.querySelectorAll('[data-transaction-field]')].map(el=>[el.dataset.transactionField,el.value.trim()])):{};
+        if(Object.values(override).some(v=>!v))throw new Error(t('제목과 안내 문구를 모두 입력해 주세요.','Renseignez tous les champs.'));
         if(click==='transaction-preview'){
-          const preview=await action('mailPreview',{type:row.type,id:row.orderId,jobId:row.id,lang:orders.find(order=>order.id===row.orderId)?.lang||'ko'});
-          const target=body.querySelector('[data-transaction-preview]');target.textContent=preview.subject+'\n\n'+preview.text;target.hidden=false;
-        }else if(confirm((row.orderRef||'—')+' · '+kinds[row.type]+' · '+row.email+' · '+t('1통을 즉시 발송할까요?','Envoyer 1 message maintenant ?'))){
-          await action('mailTransactionQueue',{jobId:row.id,confirm:true});
+          const preview=await action('mailPreview',{type:row.type,id:row.orderId,jobId:row.id,lang:orders.find(order=>order.id===row.orderId)?.lang||'ko',template:override});
+          const target=body.querySelector('[data-transaction-preview]');target.textContent=preview.subject+'\n\n'+preview.text;target.hidden=false;transactionPreview=JSON.stringify([row.id,override]);body.querySelector('[data-mail=transaction-send]').disabled=false;
+        }else if(transactionPreview!==JSON.stringify([row.id,override]))throw new Error(t('먼저 미리 보기를 확인해 주세요.','Vérifiez d’abord l’aperçu.'));
+        else if(confirm((row.orderRef||'—')+' · '+(kinds[canonicalMailKind(row.type)]||types[row.type])+' · '+row.email+' · '+t('1통을 즉시 발송할까요?','Envoyer 1 message maintenant ?'))){
+          await action('mailTransactionQueue',{jobId:row.id,confirm:true,override});
           const result=await action('mailJobAction',{id:row.id,action:'sendNow',confirm:true});await load();feedback.textContent=dispatchFeedback(result,fr);
         }
       }
@@ -423,6 +510,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
         const f=form().elements;
         const preferredModes=Object.fromEntries(Object.keys(kinds).map(kind=>[kind,f['mode-'+kind].value]));
         const modes=Object.fromEntries(Object.keys(kinds).map(kind=>[kind,f['on-'+kind].checked?preferredModes[kind]:'off']));
+        modes.partialRefund=modes.refundRequest;preferredModes.partialRefund=preferredModes.refundRequest;templates.partialRefund=templates.refundRequest;
         await action('mailPolicy',{modes,preferredModes,templates});await load();
       }
       if(click==='prepare-selected'){
