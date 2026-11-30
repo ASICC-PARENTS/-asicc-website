@@ -11,6 +11,7 @@ import '@fontsource/ibm-plex-sans-kr/700.css';
 import '../styles/global.css';
 import { t, altPath, href, NAV, type Lang } from '../i18n/ui';
 import { SEARCH_INDEXING, BASE } from '../config';
+import { SITE_NAME, HOME_TITLE, HOME_DESCRIPTION, PUBLIC_PAGE_SEO, homeStructuredData } from '../lib/seo';
 
 interface Props {
   lang: Lang;
@@ -23,8 +24,9 @@ interface Props {
 const { lang, rest, title, description, noindex = false, altRest } = Astro.props;
 const altR = altRest ?? rest;
 const other: Lang = lang === 'ko' ? 'fr' : 'ko';
-const fullTitle = title ? `${title} · ASICC` : `ASICC · ${t(lang, 'site.short')}`;
-const desc = description ?? (lang === 'ko'
+const pageMeta = PUBLIC_PAGE_SEO[rest]?.[lang];
+const fullTitle = pageMeta?.title ?? (rest === '' ? HOME_TITLE[lang] : title ? `${title} · ASICC` : `ASICC · ${t(lang, 'site.short')}`);
+const desc = description ?? pageMeta?.description ?? (rest === '' ? HOME_DESCRIPTION[lang] : lang === 'ko'
   ? '쿠르브부아 한국어 국제섹션(유치원·초등학교·중학교) 학부모협회 ASICC 공식 웹사이트'
   : 'Site officiel de l’ASICC, association des parents de la section internationale coréenne de Courbevoie (maternelle, élémentaire, collège).');
 const site = Astro.site?.toString().replace(/\/$/, '') ?? '';
@@ -44,8 +46,10 @@ const current = (p: string) => rest.startsWith(p);
     <link rel="canonical" href={`${site}${href(lang, rest)}`}>
     <link rel="alternate" hreflang={lang} href={`${site}${href(lang, rest)}`}>
     <link rel="alternate" hreflang={other} href={`${site}${altPath(lang, altR)}`}>
-    <link rel="alternate" hreflang="x-default" href={`${site}${BASE}`}>
+    {rest === '' && <link rel="alternate" hreflang="x-default" href={`${site}${BASE}`}>}
+    {rest === '' && <script type="application/ld+json" set:html={homeStructuredData(`${site}${BASE}`)} />}
   </>}
+  <meta property="og:site_name" content={SITE_NAME}>
   <meta property="og:title" content={fullTitle}>
   <meta property="og:description" content={desc}>
   <meta property="og:locale" content={lang === 'ko' ? 'ko_KR' : 'fr_FR'}>
