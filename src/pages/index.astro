@@ -1,5 +1,7 @@
 ---
 import { SEARCH_INDEXING, BASE } from '../config';
+import { SITE_NAME, HOME_TITLE, HOME_DESCRIPTION, LEGAL_NAME, homeStructuredData } from '../lib/seo';
+const root = new URL(BASE, Astro.site ?? 'https://asicc-parents.fr').href;
 // 첫 방문: 저장된 선택 → 브라우저 언어 순으로 /ko/ 또는 /fr/ 로 안내
 ---
 <!doctype html>
@@ -7,7 +9,18 @@ import { SEARCH_INDEXING, BASE } from '../config';
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ASICC</title>
+  <title>{HOME_TITLE.fr}</title>
+  <meta name="description" content={HOME_DESCRIPTION.fr}>
+  <meta property="og:site_name" content={SITE_NAME}>
+  <meta property="og:title" content={HOME_TITLE.fr}>
+  <meta property="og:description" content={HOME_DESCRIPTION.fr}>
+  {SEARCH_INDEXING && <>
+    <link rel="canonical" href={root}>
+    <link rel="alternate" hreflang="fr" href={new URL('fr/', root).href}>
+    <link rel="alternate" hreflang="ko" href={new URL('ko/', root).href}>
+    <link rel="alternate" hreflang="x-default" href={root}>
+    <script type="application/ld+json" set:html={homeStructuredData(root)} />
+  </>}
   {!SEARCH_INDEXING && <meta name="robots" content="noindex, nofollow, noarchive">}
   <link rel="icon" href={`${BASE}favicon.svg`} type="image/svg+xml">
   <script is:inline define:vars={{ base: BASE }}>
@@ -19,10 +32,17 @@ import { SEARCH_INDEXING, BASE } from '../config';
     }
     location.replace(base + l + '/');
   </script>
-  <style>body{font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;gap:16px;background:#F7F6F2}a{padding:12px 20px;border:1px solid #C9C6BB;border-radius:8px;color:#1E2A30;text-decoration:none}</style>
+  <style>body{font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F7F6F2;color:#1E2A30;margin:0}main{max-width:36rem;text-align:center;padding:24px}nav{display:flex;justify-content:center;gap:16px;margin-top:24px}a{padding:12px 20px;border:1px solid #C9C6BB;border-radius:8px;color:#1E2A30;text-decoration:none}</style>
 </head>
 <body>
-  <a href={`${BASE}ko/`} lang="ko">한국어</a>
-  <a href={`${BASE}fr/`} lang="fr">Français</a>
+  <main>
+    <h1>ASICC — {LEGAL_NAME}</h1>
+    <p>Site officiel de l’association des parents d’élèves de la section internationale coréenne de Courbevoie.</p>
+    <p lang="ko">쿠르브부아 한국어 국제섹션 학부모협회 공식 홈페이지</p>
+    <nav aria-label="Langue / 언어">
+      <a href={`${BASE}ko/`} lang="ko">한국어</a>
+      <a href={`${BASE}fr/`} lang="fr">Français</a>
+    </nav>
+  </main>
 </body>
 </html>
