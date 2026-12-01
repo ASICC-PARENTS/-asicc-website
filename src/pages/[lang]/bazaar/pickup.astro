@@ -1,0 +1,61 @@
+---
+import { langPaths, type Lang } from '../../../i18n/ui';
+import '../../../lib/bazaar/admin/style.css';
+import '../../../lib/bazaar/admin/pickup.css';
+export const getStaticPaths = langPaths;
+const {lang} = Astro.params;
+
+const fr=lang==='fr';
+---
+<!doctype html>
+<html lang={lang as Lang}>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>{fr?'ASICC · Retraits':'ASICC · 현장 픽업'}</title></head>
+<body>
+<div id="approved-admin" data-lang={lang}>
+ <div class="site"><header><span class="brand">ASICC</span><span class="tagline">{fr?'Accès bénévoles · Retraits':'현장 도우미 · 픽업 전용'}</span></header>
+ <main id="pickup-guest"><p role="status">{fr?'Chargement…':'불러오는 중…'}</p></main></div>
+</div>
+<script>
+ import {pickupGuestAction} from '../../../lib/bazaar/api';
+ import {mountPickup} from '../../../lib/bazaar/admin/pickup';
+ const host=document.querySelector<HTMLElement>('#pickup-guest')!;
+ const fr=document.documentElement.lang==='fr',t=(ko:string,french:string)=>fr?french:ko;
+ const eventId=new URLSearchParams(location.search).get('event')||'';
+ const linkKey=new URLSearchParams(location.hash.slice(1)).get('key')||'';
+ const storageKey='asicc-pickup-session:'+eventId+':'+linkKey;
+ let token='';
+ try{token=sessionStorage.getItem(storageKey)||'';}catch{}
+ const valid=/^[a-z0-9-]{12,60}$/.test(eventId);
+ function logout(message=''){
+  token='';try{sessionStorage.removeItem(storageKey);}catch{}
+  login(message);
+ }
+ function login(message=''){
+  if(!valid){host.textContent=t('관리자에게 행사 전용 링크를 요청해 주세요.','Demandez le lien de l’événement à l’administration.');return;}
+  host.innerHTML='<section class="pickup-login"><h1>'+t('현장 픽업 접속','Accès aux retraits')+'</h1><p>'+t('담당 운영진에게 받은 비밀번호를 입력해 주세요.','Saisissez le mot de passe fourni par l’équipe.')+'</p><form><label>'+t('픽업 비밀번호','Mot de passe')+'<input name="password" type="password" autocomplete="current-password" required maxlength="32"></label><button type="submit" class="btn primary">'+t('픽업 시작','Accéder aux retraits')+'</button><p role="alert" class="pickup-error"></p></form></section>';
+  const form=host.querySelector('form')!,feedback=form.querySelector('[role=alert]')!,button=form.querySelector('button')!;
+  feedback.textContent=message;
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();button.disabled=true;feedback.textContent='';
+   const fields=new FormData(form);
+   try{
+    const result=await pickupGuestAction({op:'login',eventId,linkKey,password:String(fields.get('password')).trim()});
+    token=result.token;try{sessionStorage.setItem(storageKey,token);}catch{}
+    dashboard();
+   }catch(error:any){feedback.textContent=error?.message||t('비밀번호를 확인해 주세요.','Vérifiez le mot de passe.');button.disabled=false;}
+  });
+ }
+ function dashboard(){
+  if(!valid){login();return;}
+  host.innerHTML='<section class="tabbody" id="pickup-guest-panel"></section>';
+  const panel=host.querySelector<HTMLElement>('#pickup-guest-panel')!;
+  const request=async(op:string,fields:Record<string,unknown>)=>{
+   try{return await pickupGuestAction({...fields,eventId,op,token});}
+   catch(error:any){if(error?.status===401)logout(t('접속이 종료되었습니다. 비밀번호를 다시 입력해 주세요.','Session terminée. Saisissez de nouveau le mot de passe.'));throw error;}
+  };
+  mountPickup(panel,{request,eventId,fr,guest:true,onLogout:()=>logout()});
+ }
+ if(token&&valid)dashboard();else login();
+</script>
+</body>
+</html>

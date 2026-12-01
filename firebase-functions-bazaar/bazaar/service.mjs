@@ -1,5 +1,7 @@
 import {partialRefundRequest,partialRefundRef,normalizeRefundAccount,publicRefundRequest,reservePartialRefund,reserveRegisteredPartialRefunds} from './partial-refunds.mjs';
 import {orderPaymentSummary} from './order-payments.mjs';
+import {pickupAdmin} from './pickup.mjs';
+import {pickupAccessAdmin,pickupGuestLogin,guestPickupAuthorization} from './pickup-access.mjs';
 import {validRefundIban} from './iban.mjs';
 import {defaultPaymentHours,personalTransferDeadline,validPickupEnd} from './payment-window.mjs';
 import {orderTermsVersion} from './order-terms.mjs';
@@ -447,6 +449,14 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     const selectedEventId=data.eventId||initialEvent.eventId;
     const eventRef=projects.doc(selectedEventId);
     const products=projectProducts(selectedEventId);
+    if(['pickupAccessStatus','pickupAccessGenerate','pickupAccessRevoke'].includes(op)){
+      if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
+      return pickupAccessAdmin({db,eventRef,archiveRef:eventArchives.doc(data.eventId),data:{...data,op},actor:req.auth.uid,fail:(code,message)=>{throw new HttpsError(code,message);}});
+    }
+    if(op==='pickupList'||op==='pickupCommit'){
+      if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
+      return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,fail:(code,message)=>{throw new HttpsError(code,message);}});
+    }
     if(op==='getHomePopup')return {popup:(await readHomePopup()).settings};
     if(op==='saveHomePopup'){
       const clean=data.popup?.image2?null:normalizeHomePopup(data.popup);
@@ -1739,5 +1749,13 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     }
     bad('알 수 없는 관리자 요청입니다.');
   }
-  return { bazaarPublic, bazaarCreateOrder, bazaarBuyerAction, bazaarAdmin, message, queue };
+  async function bazaarPickup(req){
+    const data=req.data||{},eventId=s(data.eventId),op=data.op;
+    const fail=(code,message)=>{throw new HttpsError(code,message);};
+    if(!validEventId(eventId)||!['login','pickupList','pickupCommit'].includes(op))bad('픽업 요청을 확인해 주세요.');
+    if(op==='login')return pickupGuestLogin({db,data:{...data,eventId},ip:req.rawRequest?.ip,fail});
+    const {actor,authorize}=guestPickupAuthorization({db,eventId,token:data.token,fail});
+    return pickupAdmin({db,orders,eventRef:projects.doc(eventId),archiveRef:eventArchives.doc(eventId),op,data:{...data,eventId},actor,now,fail,authorize});
+  }
+  return { bazaarPublic, bazaarCreateOrder, bazaarBuyerAction, bazaarAdmin, bazaarPickup, message, queue };
 }

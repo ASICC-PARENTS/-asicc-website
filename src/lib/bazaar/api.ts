@@ -127,6 +127,7 @@ export const getEventAvailability=(eventId:string)=>invoke('bazaarPublic',{op:'e
 export const getHomePopup=()=>invoke('bazaarPublic',{op:'homePopup'});
 export const createOrder=(buyer:any)=>invoke('bazaarCreateOrder',buyer);
 export const buyerAction=(p:any)=>invoke('bazaarBuyerAction',p);
+export const pickupGuestAction=(p:any)=>invoke('bazaarPickup',p);
 export async function adminAction(p:any) {
   if (p.op !== 'finalizeUnpaid') return invoke('bazaarAdmin', p);
   let canceled = 0;
