@@ -54,3 +54,14 @@
 .pickup-password-result code{font-size:22px;font-weight:800;word-break:break-all;user-select:all}
 .pickup-login{max-width:480px;margin:28px auto;padding:24px;background:#fff}
 .pickup-login h1{font-size:25px}.pickup-login .btn{width:100%;min-height:50px;font-size:17px;margin-top:12px}
+
+/* Keep original, active, delivered and remaining quantities visible even after completion. */
+.pickup-quantity-table{overflow-x:auto;margin:10px 0}
+.pickup-quantity-table table{width:100%;border-collapse:collapse;table-layout:auto;font-variant-numeric:tabular-nums}
+.pickup-quantity-table th,.pickup-quantity-table td{padding:7px 4px;border-bottom:1px solid #ece5e8;text-align:center;white-space:nowrap;font-size:13px}
+.pickup-quantity-table th:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:76px}
+.pickup-quantity-table td{font-weight:650;font-size:15px}
+.pickup-quantity-table td strong{display:inline-block;background:#f5e9ed;color:#703147;border-radius:6px;padding:4px 7px;font-size:20px;min-width:24px}
+.pickup-quantity-table td strong.done{background:#e4f3e7;color:#246a3c}
+.pickup-card-actions{display:flex;flex-direction:column;gap:7px;margin-top:8px}
+.pickup-card-actions .btn{min-height:44px;width:100%;white-space:normal}
