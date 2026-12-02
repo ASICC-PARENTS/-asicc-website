@@ -1,6 +1,6 @@
 import {partialRefundRequest,partialRefundRef,normalizeRefundAccount,publicRefundRequest,reservePartialRefund,reserveRegisteredPartialRefunds} from './partial-refunds.mjs';
 import {orderPaymentSummary} from './order-payments.mjs';
-import {pickupAdmin} from './pickup.mjs';
+import {pickupAdmin,validatePickupShortage} from './pickup.mjs';
 import {pickupAccessAdmin,pickupGuestLogin,guestPickupAuthorization} from './pickup-access.mjs';
 import {validRefundIban} from './iban.mjs';
 import {defaultPaymentHours,personalTransferDeadline,validPickupEnd} from './payment-window.mjs';
@@ -453,7 +453,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
       return pickupAccessAdmin({db,eventRef,archiveRef:eventArchives.doc(data.eventId),data:{...data,op},actor:req.auth.uid,fail:(code,message)=>{throw new HttpsError(code,message);}});
     }
-    if(op==='pickupList'||op==='pickupCommit'){
+    if(['pickupList','pickupCommit','pickupCorrect'].includes(op)){
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
       return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,fail:(code,message)=>{throw new HttpsError(code,message);}});
     }
@@ -895,13 +895,17 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         quantities.set(row.id,row.qty);
       }
       return db.runTransaction(async tx=>{
-        const [active,snapshot]=await Promise.all([tx.get(eventRef),tx.get(ref)]);
-        const event=active.data(),order=snapshot.data();
-        assertOrderEvent(event,eventId);
+        const shortage=data.pickupShortage===true;
+        const [active,snapshot,pickup,archive]=await Promise.all([tx.get(eventRef),tx.get(ref),...(shortage?[tx.get(db.collection('bazaarPickupRecords').doc(id)),tx.get(eventArchives.doc(eventId))]:[])]);
+        const event=active.data()||archive?.data()?.event,order=snapshot.data();
+        if(shortage){
+          if(event?.eventId!==eventId||!['published','closed'].includes(event.status))bad('픽업 행사를 확인해 주세요.');
+        }else assertOrderEvent(event,eventId);
         const revision=order?.revision??0;
         if(order?.eventId!==eventId||order.canceledAt||revision!==data.revision)
           throw new HttpsError('failed-precondition','주문 상태가 변경됐습니다. 주문을 다시 확인해 주세요.');
         await requireOpenAccounting(tx,eventId);
+        if(shortage)validatePickupShortage(order,pickup.data(),data,quantities,(code,message)=>{throw new HttpsError(code,message);});
         if(order.items.some(item=>!quantities.has(item.id)))bad('기존 품목의 수량을 모두 지정해 주세요.');
         const previous=new Map(order.items.map(item=>[item.id,item]));
         const stock=await Promise.all([...quantities.keys()].map(id=>tx.get(products.doc(id))));
@@ -915,9 +919,9 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
           if(qty>0)items.push(old?{...old,qty}:orderItem(product,id,qty));
           if(matches&&delta){assertAvailable(product,delta,id);stockChanges.push([doc.ref,delta]);}
         }
-        if(!items.length)bad('모든 상품을 취소하려면 전체 주문 취소를 사용해 주세요.');
+        if(!items.length&&!shortage)bad('모든 상품을 취소하려면 전체 주문 취소를 사용해 주세요.');
         if(!stockChanges.length&&items.length===order.items.length&&items.every(item=>item.qty===previous.get(item.id)?.qty))bad('변경된 수량이 없습니다.');
-        const totalCents=orderTotal(items)-(order.priceAdjustmentCents||0);
+        const totalCents=!items.length?0:orderTotal(items)-(order.priceAdjustmentCents||0);
         if(totalCents<0)bad('현재 주문금액보다 가격 조정액이 클 수 없습니다.');
         if((order.reservedRefundCents||0)>orderPaymentSummary({...order,totalCents}).refundDue)throw new HttpsError('failed-precondition','환불 대기 금액이 변경되는 정정은 먼저 환불 대기를 처리해야 합니다.');
         if(order.transferReportedAt&&!order.bankConfirmedAt&&totalCents!==order.totalCents){
@@ -930,23 +934,23 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         for(const [product,delta] of stockChanges){
           if(delta>0||!order.bankConfirmedAt||data.restoreStock===true)tx.update(product,{soldQty:FieldValue.increment(delta)});
         }
-        const changed={revision:revision+1,at:now(),by:req.auth.uid,reason,
+        const changed={revision:revision+1,at:now(),by:req.auth.uid,reason,...(shortage?{pickupRevision:data.pickupRevision,pickupShortage:true}:{}),
           before:{items:order.items,totalCents:order.totalCents},after:{items,totalCents}};
         tx.create(ref.collection('corrections').doc(String(changed.revision)),changed);
         const payment=orderPaymentSummary(order);
         const removed=order.items.map(item=>({...item,qty:item.qty-quantities.get(item.id)})).filter(item=>item.qty>0);
         const partial=partialRefundRequest(order,{revision:changed.revision,at:changed.at,items,totalCents,removed});
         if(partial)tx.create(partialRefundRef(ref,partial.id),partial);
-        tx.update(ref,{...(partial?{partialRefundIds:[...(order.partialRefundIds||[]),partial.id]}:{}),items,totalCents,modifiedAt:changed.at,originalItems:order.originalItems||order.items,canceledItems:[...(order.canceledItems||[]),...removed],originalTotalCents:payment.original,depositedCents:payment.deposited,refundedCents:payment.refunded,revision:changed.revision,productHistoryIds:[...new Set([...(order.productHistoryIds||[]),...order.items.map(item=>item.id),...items.map(item=>item.id)])]});
+        tx.update(ref,{...(!items.length&&shortage?{canceledAt:changed.at,cancelReason:reason}:{}),...(partial?{partialRefundIds:[...(order.partialRefundIds||[]),partial.id]}:{}),items,totalCents,modifiedAt:changed.at,originalItems:order.originalItems||order.items,canceledItems:[...(order.canceledItems||[]),...removed],originalTotalCents:payment.original,depositedCents:payment.deposited,refundedCents:payment.refunded,revision:changed.revision,productHistoryIds:[...new Set([...(order.productHistoryIds||[]),...order.items.map(item=>item.id),...items.map(item=>item.id)])]});
         if(order.email){
           const fields={eventId,change:{items,totalCents,previousTotalCents:order.totalCents}};
           if(partial)await queue(tx,id,'partialRefund',{...fields,jobKey:'partialRefund-'+changed.revision,change:{...fields.change,
             requestId:partial.id,canceledItems:partial.items,estimatedCents:partial.estimatedCents,bankConfirmed:!!order.bankConfirmedAt}});
-          else await queue(tx,id,'orderChanged',{...fields,jobKey:'orderChanged-'+changed.revision});
+          else if(!shortage)await queue(tx,id,'orderChanged',{...fields,jobKey:'orderChanged-'+changed.revision});
           const due=orderPaymentSummary({...order,totalCents}).additionalDue;
           if(order.bankConfirmedAt&&due>0)await queue(tx,id,'additionalPayment',{...fields,jobKey:'additionalPayment-'+changed.revision,change:{items,totalCents,amountCents:due}});
         }
-        return {id,totalCents,revision:changed.revision};
+        return {id,totalCents,revision:changed.revision,...(shortage?{refundDueCents:Math.max(0,orderPaymentSummary({...order,totalCents}).refundDue-(order.reservedRefundCents||0))}:{})};
       });
     }
     if(op==='correctDeposit'){

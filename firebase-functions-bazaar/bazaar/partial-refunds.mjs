@@ -25,7 +25,7 @@ export function balanceRefundRequest(order,at){
  const revision=order.revision||0;
  return {id:createHash('sha256').update(JSON.stringify([order.id,'balance-rib',revision,payment.deposited,payment.refunded,payment.due,payment.reservedRefund])).digest('hex').slice(0,32),
   eventId:order.eventId,revision,createdAt:at,estimatedCents:amount,previousTotalCents:payment.original,totalCents:payment.due,
-  items:order.canceledAt?order.items:(order.canceledItems||[]),status:'awaitingAccount',balanceRequest:true};
+  items:order.canceledAt?(order.items?.length?order.items:(order.canceledItems||[])):(order.canceledItems||[]),status:'awaitingAccount',balanceRequest:true};
 }
 export function requestStatus(order,request,refund){
  if(refund?.status==='completed')return 'completed';

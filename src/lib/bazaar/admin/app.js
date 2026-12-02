@@ -1401,7 +1401,7 @@ function rerender(){
  if(page==='pickup'){
   app.innerHTML=eventHead()+tabs()+'<section class="tabbody" id="pickup-panel"></section>';
   if(selectedEvent()?.status==='draft'){app.querySelector('#pickup-panel').textContent=language('발행된 행사만 픽업을 관리할 수 있습니다.','Seuls les événements publiés peuvent être gérés.');return;}
-  mountPickup(app.querySelector('#pickup-panel'),{request,eventId:selectedEvent().id,fr,guestUrl:new URL(root.dataset.base.replace(/admin\/$/,'pickup/')+'?event='+encodeURIComponent(selectedEvent().id),location.origin).href});return;
+  mountPickup(app.querySelector('#pickup-panel'),{request,eventId:selectedEvent().id,fr,onOrderCorrection:notifyOrderCorrection,guestUrl:new URL(root.dataset.base.replace(/admin\/$/,'pickup/')+'?event='+encodeURIComponent(selectedEvent().id),location.origin).href});return;
  }
  if(page==='settlement'){
   if(selectedEvent()?.status==='draft'){renderEstimate();return;}
@@ -1851,8 +1851,10 @@ function handleScreenAction(action,button){
   run(button,async()=>{await request('deleteClosedEvent',{eventId:e.id,name,confirm:true});location.href=url('',null);});return true;
  }
  if(action==='mail-settings'){
-  modal(fr?'Paramètres des e-mails':'이메일 발송 설정','','<div id="event-mail-settings"></div>');
-  mountMailManager($('#event-mail-settings'),e,store.orders,request,e?.status==='draft'||canManageOrder(),true);
+  const open=()=>{modal(fr?'Paramètres des e-mails':'이메일 발송 설정','','<div id="event-mail-settings"></div>');
+   mountMailManager($('#event-mail-settings'),e,store.orders,request,e?.status==='draft'||canManageOrder(),true);};
+  if(page==='pickup'&&e?.id){run(button,async()=>{const latest=await request('dashboard',{eventId:e.id});if(selectedEvent()?.id!==e.id)return;e.orders=eventViewModel(latest.event,latest.products,latest.orders,latest.financialFinalizedAt).orders;open();});}
+  else open();
   return true;
  }
  if(action==='edit-draft'){draftModal(true);return true;}
