@@ -55,7 +55,7 @@
 .pickup-login{max-width:480px;margin:28px auto;padding:24px;background:#fff}
 .pickup-login h1{font-size:25px}.pickup-login .btn{width:100%;min-height:50px;font-size:17px;margin-top:12px}
 
-/* Keep original, active, delivered and remaining quantities visible even after completion. */
+/* Show final confirmed, delivered, non-delivered and remaining quantities after completion. */
 .pickup-quantity-table{overflow-x:auto;margin:10px 0}
 .pickup-quantity-table table{width:100%;border-collapse:collapse;table-layout:auto;font-variant-numeric:tabular-nums}
 .pickup-quantity-table th,.pickup-quantity-table td{padding:7px 4px;border-bottom:1px solid #ece5e8;text-align:center;white-space:nowrap;font-size:13px}
