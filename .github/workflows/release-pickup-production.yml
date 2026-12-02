@@ -1,4 +1,4 @@
-name: Verify and release pickup shortages, onsite card sales and stock loss
+name: Verify and release pickup, card receipts and stock loss
 on:
   pull_request:
     branches: [main]

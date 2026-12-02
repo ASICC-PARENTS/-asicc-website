@@ -74,7 +74,7 @@ export function eventViewModel(event, items=[], orders=[], financialFinalizedAt=
       source:order.source||'web',helloAssoCardPaidAt:order.helloAssoCardPaidAt||null,helloAssoCardReference:order.helloAssoCardReference||'',helloAssoSaleDate:order.helloAssoSaleDate||'',helloAssoPayoutAt:order.helloAssoPayoutAt||null,helloAssoPayoutReference:order.helloAssoPayoutReference||'', parentOrderRef:order.parentOrderRef||'', revision:order.revision??0,
       paymentDeadline:order.paymentDeadline||order.eventSnapshot?.transferCutoff||'',memo:order.pickupNote||'', createdAt:order.createdAt,date:local(order.createdAt).replace('T',' '),
       reportedAt:local(order.transferReportedAt).replace('T',' '),
-      verifiedAt:local(order.bankConfirmedAt).replace('T',' '),
+      verifiedAt:local(order.helloAssoCardPaidAt||order.bankConfirmedAt).replace('T',' '),
       status:order.canceledAt?'canceled':(order.bankConfirmedAt||order.helloAssoCardPaidAt)?(order.payment?.additionalDue>0?'partial':'confirmed'):order.transferReportedAt?'reported':'unpaid',
       items:order.items.map(item=>[item.titleKo,item.qty,item.priceCents/100,item.id,item]),
     })),
