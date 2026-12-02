@@ -9,12 +9,16 @@ test('loss is recorded at purchase cost and deducted only once from gross profit
  assert.equal(lossTotal([{amountCents:325},{amountCents:60,voidedAt:'past'}]),325);
  assert.deepEqual(profitWithLoss({sales:10000,purchase:6000,loss:900,donation:100,other:0,expenses:500}),{soldCost:5100,gross:4900,net:3600});
 });
-test('HelloAsso settled card sale is a receivable, not a transfer received or customer debt',()=>{
- const order={totalCents:1500,depositedCents:0,helloAssoCardPaidAt:'2026-12-01',helloAssoCardCents:1500};
- const awaiting=orderPaymentSummary(order);
- assert.equal(awaiting.cardReceivable,1500);assert.equal(awaiting.net,0);assert.equal(awaiting.additionalDue,0);assert.equal(awaiting.settled,true);
- const received=orderPaymentSummary({...order,helloAssoPayoutAt:'2026-12-02',bankConfirmedAt:'2026-12-02',depositedCents:1500});
- assert.equal(received.cardReceivable,0);assert.equal(received.net,1500);assert.equal(received.additionalDue,0);
+test('HelloAsso card payments count as received exactly once, including legacy sales',()=>{
+ const order={source:'onsite',totalCents:1500,depositedCents:0,helloAssoCardPaidAt:'2026-12-01',helloAssoCardCents:1500};
+ for(const value of [order,{...order,depositedCents:1500},{...order,helloAssoPayoutAt:'2026-12-02',bankConfirmedAt:'2026-12-02',depositedCents:1500}]){
+  const summary=orderPaymentSummary(value);
+  assert.deepEqual([summary.cardPaid,summary.cardReceivable,summary.deposited,summary.net,summary.additionalDue,summary.refundDue,summary.settled],[1500,0,1500,1500,0,0,true]);
+ }
+ const refunded=orderPaymentSummary({...order,totalCents:1000,refundedCents:500});
+ assert.deepEqual([refunded.deposited,refunded.net,refunded.refundDue],[1500,1000,0]);
+ const bank=orderPaymentSummary({totalCents:1500,depositedCents:0});
+ assert.deepEqual([bank.cardPaid,bank.deposited,bank.additionalDue,bank.settled],[0,0,1500,false]);
 });
 test('pickup shortage selection cannot exceed quantity left after handover',()=>{
  const order={id:'fixture',eventId:'bazaar-fixture',bankConfirmedAt:'2026-12-01',totalCents:1500,items:[{id:'p',qty:3,priceCents:500}]};
@@ -28,6 +32,8 @@ test('onsite and loss controls are routed from both main screen and dialog',asyn
  const {readFile}=await import('node:fs/promises');
  const app=await readFile(new URL('../src/lib/bazaar/admin/app.js',import.meta.url),'utf8');
  const screen=app.slice(app.indexOf('function handleScreenAction('),app.indexOf('function handleModalAction('));
- assert.match(screen,/\['onsite-sale','hello-payout','loss-add','loss-void','loss-excel'\]\.includes\(action\)\)return handleModalAction/);
- for(const key of ['onsite-sale','hello-payout','loss-add','loss-void','loss-excel'])assert.ok(app.slice(app.indexOf('function handleModalAction(')).includes("action==='"+key+"'"));
+ assert.match(screen,/\['onsite-sale','loss-add','loss-void','loss-excel'\]\.includes\(action\)\)return handleModalAction/);
+ assert.ok(!app.includes('data-action="hello-payout"'));
+ assert.match(app,/HelloAsso 카드결제 완료/);
+ for(const key of ['onsite-sale','loss-add','loss-void','loss-excel'])assert.ok(app.slice(app.indexOf('function handleModalAction(')).includes("action==='"+key+"'"));
 });

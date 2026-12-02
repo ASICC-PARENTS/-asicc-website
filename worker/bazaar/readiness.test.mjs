@@ -456,8 +456,14 @@ test('R9.1 private evidence and immutable accounting reconcile 145 less 65, 50 a
   await assert.rejects(admin('saveEventExpenses',{revision:result.revision,expenses:[]}),{code:'failed-precondition'});
   const openedAgain=await admin('finalizeEventFinancials',{action:'reopen',confirm:true,reason:'Synthetic accounting correction'});
   assert.deepEqual(openedAgain.snapshot,result.snapshot);
+  // The card processor's later payout is not required for event close.
+  const cardId=id();
+  await db.doc('bazaarOrders/'+cardId).set({id:cardId,eventId,orderRef:'ASICC-CARD-FIXTURE',source:'onsite',name:'Synthetic card sale',
+    items:[{id:'remaining',qty:1,priceCents:1000,supplier:vendor}],totalCents:1000,originalTotalCents:1000,bankConfirmedAt:null,depositedCents:0,
+    helloAssoCardPaidAt:future(-1000),helloAssoCardCents:1000,helloAssoPayoutAt:null,refundedCents:0});
   const final=await admin('finalizeEventFinancials',{action:'finalize',confirm:true});
-  assert.equal(final.snapshot.profitCents,2500);
+  assert.equal(final.snapshot.profitCents,3500);
+  assert.deepEqual([final.snapshot.depositedCents,final.snapshot.helloAssoCardCents,final.snapshot.netCents],[15500,1000,9000]);
   const ref=db.doc('bazaarEventFinancials/'+eventId);
   assert.equal((await ref.collection('snapshots').get()).size,2);
   assert.ok((await ref.collection('audit').get()).docs.some(row=>row.data().action==='reopen'));
@@ -578,16 +584,28 @@ test('pickup shortage atomically creates a refund review; onsite card sales and 
   const order=await admin('createOnsiteSale',sale);
   assert.equal((await admin('createOnsiteSale',sale)).id,order.id);
   await assert.rejects(admin('createOnsiteSale',{...sale,requestId:id()}),{code:'already-exists'});
-  const card=(await admin('orderPayments',{id:order.id})).payment;
-  assert.deepEqual([card.cardReceivable,card.deposited,card.additionalDue],[1000,0,0]);
+  const receipt=await admin('orderPayments',{id:order.id}),card=receipt.payment;
+  assert.deepEqual([card.cardPaid,card.cardReceivable,card.deposited,card.net,card.additionalDue],[1000,0,1000,1000,0]);
+  assert.equal(receipt.records.length,1);assert.equal(receipt.records[0].method,'helloAssoCard');assert.equal(receipt.records[0].amountCents,1000);
+  const storedSale=(await db.doc('bazaarOrders/'+order.id).get()).data();
+  assert.equal(storedSale.depositedCents,1000);assert.equal(storedSale.bankConfirmedAt,null);
   assert.equal((await product.get()).data().soldQty,5);
   const view=(await admin('pickupList')).orders.find(r=>r.id===order.id);
   assert.equal(view.status,'complete');assert.equal(view.received,2);
   await assert.rejects(admin('bankConfirm',{id:order.id,requestId:id(),amountCents:1000}),{code:'failed-precondition'});
   const payout={id:order.id,requestId:id(),amountCents:1000,actualDate:date,reference:'FIXTURE-PAYOUT',operator:'Fixture',confirm:true};
-  const received=await admin('recordHelloAssoPayout',payout);
-  assert.deepEqual([received.payment.cardReceivable,received.payment.deposited,received.payment.additionalDue],[0,1000,0]);
-  assert.equal((await admin('recordHelloAssoPayout',payout)).payment.deposited,1000);
-  assert.equal((await admin('orderPayments',{id:order.id})).records.length,1);
+  await assert.rejects(admin('recordHelloAssoPayout',payout),{code:'failed-precondition'});
+  const unchanged=await admin('orderPayments',{id:order.id});
+  assert.equal(unchanged.payment.deposited,1000);assert.equal(unchanged.records.length,1);
+  const legacyId=id(),legacyRef=db.doc('bazaarOrders/'+legacyId);
+  await legacyRef.set({...storedSale,id:legacyId,orderRef:'BZLEGACY',depositedCents:0,helloAssoPayoutAt:null});
+  const legacy=await admin('orderPayments',{id:legacyId});
+  assert.equal(legacy.payment.deposited,1000);assert.equal(legacy.records[0].method,'helloAssoCard');
+  await legacyRef.update({depositedCents:1000,helloAssoPayoutAt:future(-1000),bankConfirmedAt:future(-1000)});
+  await legacyRef.collection('payments').doc(id()).set({id:id(),type:'deposit',method:'helloAsso',amountCents:1000,at:future(-1000)});
+  const historical=await admin('orderPayments',{id:legacyId});
+  assert.equal(historical.payment.deposited,1000);
+  assert.equal(historical.records.filter(r=>r.type==='deposit').length,1);
+  assert.equal(historical.records.filter(r=>r.type==='payoutReference').length,1);
   assert.equal(sends,0);
 });

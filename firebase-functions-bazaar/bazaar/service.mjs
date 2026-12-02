@@ -752,8 +752,8 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(['open','scheduled','unavailable'].includes(orderIntakeState(event)))
           errors.push('주문 접수가 아직 열려 있습니다. / Les commandes sont encore ouvertes.');
         for(const balance of balances){
-          if(balance.additionalDue||balance.cardReceivable||balance.refundDue||balance.reservedRefund||balance.net<0||balance.net!==balance.due+balance.internalResolved)
-            errors.push(balance.ref+' · '+euro(balance.additionalDue)+' / '+euro(balance.refundDue)+' / '+euro(balance.reservedRefund)+(balance.cardReceivable?' · HelloAsso '+euro(balance.cardReceivable):''));
+          if(balance.additionalDue||balance.refundDue||balance.reservedRefund||balance.net<0||balance.net!==balance.due+balance.internalResolved)
+            errors.push(balance.ref+' · '+euro(balance.additionalDue)+' / '+euro(balance.refundDue)+' / '+euro(balance.reservedRefund));
         }
         if((supplierSet.size||orderSuppliers.size||buys.length)&&!old.purchaseCostsConfirmedAt)
           errors.push('실제 매입비용을 확정해 주세요. / Confirmez les coûts d’achat réels.');
@@ -778,7 +778,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(errors.length)throw new HttpsError('failed-precondition','결산 전 확인 / À vérifier : '+errors.slice(0,15).join(' · '));
         const profit=profitWithLoss({sales:salesCents,purchase:purchaseCents,donation:donationCents,other:otherResolutionCents,expenses:expenseCents,loss:lossCents});
         const profitCents=profit.net;
-        const snapshot={salesCents,purchaseCents,expenseCents,lossCents,soldCostCents:profit.soldCost,losses:old.losses||[],replacementCents,donationCents,otherResolutionCents,depositedCents:sum(balances,'deposited'),refundedCents:sum(balances,'refunded'),
+        const snapshot={salesCents,purchaseCents,expenseCents,lossCents,soldCostCents:profit.soldCost,losses:old.losses||[],replacementCents,donationCents,otherResolutionCents,depositedCents:sum(balances,'deposited'),helloAssoCardCents:sum(balances,'cardPaid'),refundedCents:sum(balances,'refunded'),
           netCents:sum(balances,'net'),paidCostCents:signed(activeEvidence,'paidCents'),profitCents,margin:salesCents?profitCents/salesCents:null,
           evidence:activeEvidence,expenses:old.expenses||[],at,by};
         tx.create(ref.collection('snapshots').doc(randomBytes(16).toString('hex')),snapshot);
@@ -882,28 +882,19 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const at=now(),orderRef=allocateOrderRef(tx,sequence,event),name=s(data.name).trim()||'현장판매 / Vente sur place';
         if(name.length>100)bad('구매자 이름을 확인하세요.');
         const order={id:key,eventId,eventSnapshot:event,orderRef,source:'onsite',name,phone:'',email:'',lang:'ko',pickupNote:'',createdBy:req.auth.uid,requestFingerprint:fingerprint,buyerToken:token,
-          createdAt:at,items,originalItems:items,originalTotalCents:totalCents,totalCents,depositedCents:0,refundedCents:0,bankConfirmedAt:null,transferReportedAt:null,canceledAt:null,
-          helloAssoCardPaidAt:at,helloAssoSaleDate:saleDate,helloAssoCardCents:totalCents,helloAssoCardReference:reference,helloAssoOperator:operator,helloAssoPayoutAt:null};
+          createdAt:at,items,originalItems:items,originalTotalCents:totalCents,totalCents,depositedCents:totalCents,refundedCents:0,bankConfirmedAt:null,transferReportedAt:null,canceledAt:null,
+          helloAssoCardPaidAt:at,helloAssoSaleDate:saleDate,helloAssoCardCents:totalCents,helloAssoCardReference:reference,helloAssoOperator:operator};
         const pickup=db.doc('bazaarPickupRecords/'+key),record={eventId,orderId:key,revision:1,orderRevision:0,items:items.map(i=>({id:i.id,qty:i.qty})),note:'HelloAsso 현장판매 / Vente sur place',followupDate:'',updatedAt:at,updatedBy:req.auth.uid};
-        tx.create(ref,order);tx.create(cardRef,{orderId:key,reference,amountCents:totalCents,at});tx.create(pickup,record);tx.create(pickup.collection('revisions').doc('1'),record);
+        tx.create(ref,order);tx.create(cardRef,{orderId:key,reference,amountCents:totalCents,at});
+        tx.create(ref.collection('payments').doc(key),{id:key,type:'deposit',method:'helloAssoCard',amountCents:totalCents,actualDate:saleDate,reference,operator,payer:'HelloAsso',at,by:req.auth.uid,initial:true});
+        tx.create(pickup,record);tx.create(pickup.collection('revisions').doc('1'),record);
         products.forEach((doc,index)=>tx.update(doc.ref,{soldQty:FieldValue.increment(items[index].qty)}));
         return {id:key,orderRef,totalCents};
       });
     }
     if(op==='recordHelloAssoPayout'){
-      const eventId=s(data.eventId),id=s(data.id),key=s(data.requestId),details=depositDetails(data);
-      if(!validEventId(eventId)||!/^[a-zA-Z0-9]{15,40}$/.test(id)||!/^[a-f0-9]{32}$/.test(key)||!details?.actualDate||details.actualDate>now().slice(0,10)||!details.reference||!details.operator||data.confirm!==true)bad('HelloAsso 입금 날짜, 참조 및 담당자를 확인하세요.');
-      const ref=orders.doc(id),ledger=ref.collection('payments').doc(key);
-      return db.runTransaction(async tx=>{
-        const [snapshot,previous,financial]=await Promise.all([tx.get(ref),tx.get(ledger),tx.get(eventFinancials.doc(eventId))]);
-        const order=snapshot.data();
-        if(!order||order.eventId!==eventId||order.source!=='onsite'||financial.data()?.finalizedAt)throw new HttpsError('failed-precondition','현장판매 주문 또는 결산 상태를 확인하세요.');
-        if(previous.exists){if(previous.data().amountCents!==data.amountCents||previous.data().reference!==details.reference)throw new HttpsError('already-exists','다른 입금 기록입니다.');return {payment:orderPaymentSummary(order)};}
-        if(order.helloAssoPayoutAt||data.amountCents!==order.helloAssoCardCents||data.amountCents!==order.totalCents)throw new HttpsError('failed-precondition','실제 HelloAsso 입금 배정액을 확인하세요.');
-        const at=now(),patch={helloAssoPayoutAt:at,helloAssoPayoutDate:details.actualDate,helloAssoPayoutReference:details.reference,bankConfirmedAt:at,depositedCents:data.amountCents};
-        tx.create(ledger,{...details,id:key,type:'deposit',method:'helloAsso',amountCents:data.amountCents,at,by:req.auth.uid,initial:true});tx.update(ref,patch);
-        return {payment:orderPaymentSummary({...order,...patch})};
-      });
+      // Reject stale clients: the card receipt is already accounted for.
+      throw new HttpsError('failed-precondition','HelloAsso 카드결제는 이미 수금 완료로 반영됩니다. 별도 입금 등록이 필요 없습니다.');
     }
     if(op==='createManualOrder'){
       const eventId=s(data.eventId),source=s(data.source),parentId=s(data.parentId);
@@ -1111,6 +1102,16 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(!order||order.eventId!==data.eventId)throw new HttpsError('not-found','해당 주문을 찾을 수 없습니다.');
         const [records,refundRecords]=await Promise.all([ref.collection('payments').orderBy('at','desc').get(),ref.collection('refunds').orderBy('createdAt','desc').get()]);
         const payments=records.docs.map(doc=>doc.data());
+        // Preserve historical payout references without counting a second receipt.
+        if(order.source==='onsite'&&order.helloAssoCardPaidAt){
+          const cardPaid=orderPaymentSummary(order).cardPaid;
+          for(const row of payments)if(row.method==='helloAsso')row.type='payoutReference';
+          if(!payments.some(row=>row.method==='helloAssoCard'))payments.push({
+            id:'helloasso-card',type:'deposit',method:'helloAssoCard',amountCents:cardPaid,actualDate:order.helloAssoSaleDate||'',
+            reference:order.helloAssoCardReference||'',operator:order.helloAssoOperator||'',payer:'HelloAsso',
+            at:order.helloAssoCardPaidAt,by:order.createdBy||'',initial:true
+          });
+        }
         const completedRefunds=refundRecords.docs.map(doc=>doc.data()).filter(r=>r.status==='completed'&&approvedRefund(r)&&!payments.some(p=>p.id===r.id)).map(r=>({
           id:r.id,type:'refund',amountCents:r.amountCents,at:r.completedAt||r.createdAt,operator:r.operator||'',reason:r.reason||'',reference:r.reference||'',by:r.completedBy||r.createdBy||''
         }));
@@ -1127,7 +1128,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(!order||order.eventId!==data.eventId||!order.bankConfirmedAt)
           throw new HttpsError('failed-precondition','기본 입금 확인이 완료된 주문을 선택해 주세요.');
         const current=orderPaymentSummary(order);
-        if(order.source==='onsite')throw new HttpsError('failed-precondition','HelloAsso 전용 입금 등록을 사용하세요.');
+        if(order.source==='onsite')throw new HttpsError('failed-precondition','HelloAsso 카드결제는 이미 수금 완료로 반영됩니다.');
         if(previous.exists){
           const record=previous.data();
           if(record.amountCents!==amount||record.type!==type||record.reason!==reason||record.reference!==reference||
@@ -1784,7 +1785,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
           throw new HttpsError('failed-precondition','선택한 행사와 주문을 다시 확인해 주세요.');
         if(!snap.exists)throw new HttpsError('not-found','주문을 찾을 수 없습니다.');
         const o=snap.data();
-        if(o.source==='onsite')throw new HttpsError('failed-precondition','HelloAsso 전용 입금 등록을 사용하세요.');
+        if(o.source==='onsite')throw new HttpsError('failed-precondition','HelloAsso 카드결제는 이미 수금 완료로 반영됩니다.');
         const active=await tx.get(projects.doc(o.eventId));
         if(prior.exists){
           const record=prior.data();
