@@ -1,4 +1,4 @@
-name: Verify and release approval-gated refund resolutions
+name: Verify and release pickup shortages, onsite card sales and stock loss
 on:
   pull_request:
     branches: [main]

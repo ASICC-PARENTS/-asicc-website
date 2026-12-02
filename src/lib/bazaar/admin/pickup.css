@@ -67,3 +67,9 @@
 .pickup-card-actions .btn{min-height:44px;width:100%;white-space:normal}
 
 .pickup-quantity-table .shortage-qty{color:#9e3b2f;background:#fbe9e5;padding:3px 6px;border-radius:6px}
+.pickup-total{display:grid;grid-template-columns:1fr auto;align-items:center;padding:14px;gap:7px}
+.pickup-total strong{font-size:clamp(34px,8vw,48px);min-width:0;margin:0;white-space:nowrap}
+.pickup-total small{grid-column:1/-1;text-align:left;font-size:15px}
+.pickup-card:has(.pickup-state.complete) .pickup-total{background:#e8f4ec;color:#205d37}
+.pickup-confirm.shortage-confirm{border-color:#d6aa88;color:#92461f;background:#fff3e7;padding:8px;justify-content:flex-start}
+.pickup-confirm.shortage-confirm:has(input:checked){background:#fbe2d0;border-color:#ad5528;color:#843c19}

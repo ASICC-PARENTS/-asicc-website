@@ -120,6 +120,7 @@ async function load(){
   }
   eventFinancialRecord=await request('eventFinancials',{eventId:selectedEvent().id});
  }
+ if(page==='orders'&&selectedEvent()?.status!=='draft'&&selectedEvent())eventFinancialRecord=await request('eventFinancials',{eventId:selectedEvent().id});
  if(page==='settlement'&&selectedEvent()?.status==='draft')eventFinancialRecord=await request('eventFinancials',{eventId:selectedEvent().id,planned:true});
  if(page==='products')productSelection.clear();
  $('#admin-actions').hidden=false;
@@ -141,7 +142,7 @@ const defaults=p=>({...clone(p),saved:false,stopped:false});
 const allocated=p=>store.orders.filter(o=>o.status!=='canceled').reduce((sum,o)=>sum+o.items.reduce((n,i)=>n+(i[3]===p.id?Number(i[1]):0),0),0);
 const statuses={unpaid:[fr?'Non signalé':'송금 신고 없음','unpaid'],reported:[fr?'Virement signalé':'송금 신고 접수','reported'],partial:[fr?'Paiement partiel':'부분 입금','reported'],confirmed:[fr?'Paiement confirmé':'입금 확인 완료','confirmed'],canceled:[fr?'Annulée':'취소','canceled']};
 function total(o){return o.payment?o.payment.due/100:o.items.reduce((s,x)=>s+x[1]*x[2],0)}
-function stats(){let valid=store.orders.filter(x=>x.status!=='canceled'),confirmed=store.orders.filter(x=>x.status==='confirmed');return [['총 주문',valid.length+(fr?'':'건')],['총 주문금액',money(valid.reduce((s,x)=>s+total(x),0))],['입금 확인액',money(confirmed.reduce((s,x)=>s+total(x),0))],['입금 확인 대기',store.orders.filter(x=>['reported','unpaid'].includes(x.status)).length+(fr?'':'건')]];}
+function stats(){let valid=store.orders.filter(x=>x.status!=='canceled'),confirmed=store.orders.filter(x=>x.status==='confirmed'&&!x.payment?.cardReceivable);return [['총 주문',valid.length+(fr?'':'건')],['총 주문금액',money(valid.reduce((s,x)=>s+total(x),0))],['입금 확인액',money(confirmed.reduce((s,x)=>s+total(x),0))],['입금 확인 대기',store.orders.filter(x=>['reported','unpaid'].includes(x.status)).length+(fr?'':'건')]];}
 function metrics(xs){return '<div class="metrics">'+xs.map(x=>'<div class="metric"><span>'+adminText(x[0])+'</span><strong>'+x[1]+'</strong>'+(x[2]?'<small>'+x[2]+'</small>':'')+'</div>').join('')+'</div>'}
 function orderIntakeOverview(e){
  const x=orderIntakeSummary(e.orders,e.products);
@@ -565,17 +566,18 @@ function productChange(el){
   $('#product-status').textContent=language('수정 중 · 기존 주문 수량 이상의 판매한도를 입력해야 저장할 수 있습니다.','Modifications non enregistrées · La limite doit couvrir les commandes déjà reçues.');
  }
 }
-const orderSources={web:'웹 주문',phone:'전화 주문',additional:'추가 구매'};
+const orderSources={web:'웹 주문',phone:'전화 주문',additional:'추가 구매',onsite:'현장판매 · HelloAsso'};
 const canManageOrder=()=>selectedEvent()?.status!=='draft'&&canReconcile()&&!orderIntakeLocked(selectedEvent().raw);
-function orderSource(order){return orderSources[order.source]||orderSources.web;}
+function orderSource(order){return order.source==='onsite'?language('현장판매 · HelloAsso','Vente sur place · HelloAsso'):orderSources[order.source]||orderSources.web;}
+const canOnsite=()=>selectedEvent()?.status!=='draft'&&canReconcile()&&orderIntakeState(selectedEvent().raw)!=='open';
 function orderViewTabs(){return '<div class="filters order-view-tabs"><button class="filter '+(store.orderView==='orders'?'active':'')+'" data-action="order-view" data-value="orders">주문별 내역</button><button class="filter '+(store.orderView==='products'?'active':'')+'" data-action="order-view" data-value="products">제품별 주문 현황</button></div>'}
-function productOrderRows(){return productOrderSummary(store.products,store.orders).sort((a,b)=>store.productOrderSort==='qty'?b.qty-a.qty:store.productOrderSort==='amount'?b.amountCents-a.amountCents:(fr?a.fr:a.ko).localeCompare(fr?b.fr:b.ko,fr?'fr':'ko'))}
+function productOrderRows(){return productOrderSummary(store.products,store.orders).map(row=>({...row,lossQty:activeLosses().filter(r=>r.productId===row.id).reduce((n,r)=>n+r.qty,0)})).sort((a,b)=>store.productOrderSort==='qty'?b.qty-a.qty:store.productOrderSort==='amount'?b.amountCents-a.amountCents:(fr?a.fr:a.ko).localeCompare(fr?b.fr:b.ko,fr?'fr':'ko'))}
 function renderProductOrders(){
  const rows=productOrderRows();
  const t=language;
  const remaining=p=>p.remainingQty==null?'—':'<b class="carton-remainder '+(p.remainingQty===0?'carton-remainder-zero':p.remainingQty>=6?'carton-remainder-high':'carton-remainder-low')+'">'+p.remainingQty+'</b>';
  const totalRemaining=rows.some(p=>p.remainingQty==null)?null:rows.reduce((n,p)=>n+p.remainingQty,0);
- app.innerHTML=eventHead()+tabs()+'<section class="tabbody" data-product-order-view><div class="toolbar"><div><h2>주문관리</h2><p class="muted small">취소 주문을 제외하고 주문 당시 판매가격으로 집계합니다.</p></div><button class="btn neutral" data-action="product-orders-excel">제품별 주문 현황 Excel</button><button class="btn neutral" data-action="pickup-excel">'+t('상품 수령 목록 Excel','Retraits (Excel)')+'</button></div>'+orderViewTabs()+'<div class="toolbar"><select class="select" id="product-order-sort"><option value="name">상품명순</option><option value="qty">주문량 높은 순</option><option value="amount">주문금액 높은 순</option></select><span class="muted tiny">'+(fr?rows.length+' produits · '+store.orders.filter(o=>o.status!=='canceled').length+' commandes valides':'상품 '+rows.length+'개 · 유효 주문 '+store.orders.filter(o=>o.status!=='canceled').length+'건')+'</span></div><div class="sheet"><table style="min-width:1040px"><colgroup><col style="width:86px"><col style="width:280px"><col style="width:150px"><col style="width:150px"><col style="width:170px"></colgroup><thead><tr><th>사진</th><th>상품명</th><th>현재 판매단가</th><th>'+t('최초 수량','Quantité initiale')+'</th><th>'+t('취소 수량','Quantité annulée')+'</th><th>'+t('미수령 환불 수량','Non remis à rembourser')+'</th><th>'+t('유효 수량','Quantité active')+'</th><th title="'+t('최소 박스 발주 시 예상 잔여 수량','Reliquat prévu après achat des cartons nécessaires')+'">'+t('남는 수량','Quantité restante')+'</th><th>누적 주문금액</th></tr></thead><tbody>'+rows.map(p=>'<tr data-action="product-order-detail" data-id="'+esc(p.id)+'" style="cursor:pointer"><td>'+(p.photo?'<img src="'+esc(p.photo)+'" alt="" class="thumb" style="object-fit:cover">':'<div class="thumb">📦</div>')+'</td><td><b>'+esc((fr?p.fr:p.ko)||p.ko||p.fr||'상품')+'</b><div class="muted tiny">'+(fr?p.orders.length+' commandes · Voir les détails ›':'주문 '+p.orders.length+'건 · 상세 보기 ›')+'</div></td><td>'+ (p.price==null?'—':money(p.price))+'</td><td>'+p.initialQty+'</td><td class="canceled-line">'+p.canceledQty+'</td><td>'+p.shortageQty+'</td><td><b>'+p.qty+'</b></td><td>'+remaining(p)+'</td><td><b>'+money(p.amountCents/100)+'</b></td></tr>').join('')+'</tbody><tfoot><tr><th colspan="3">합계</th><th>'+rows.reduce((n,p)=>n+p.initialQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.canceledQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.shortageQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.qty,0)+'</th><th>'+remaining({remainingQty:totalRemaining})+'</th><th>'+money(rows.reduce((n,p)=>n+p.amountCents,0)/100)+'</th></tr></tfoot></table></div></section>';
+ app.innerHTML=eventHead()+tabs()+'<section class="tabbody" data-product-order-view><div class="toolbar"><div><h2>주문관리</h2><p class="muted small">취소 주문을 제외하고 주문 당시 판매가격으로 집계합니다.</p></div><button class="btn neutral" data-action="product-orders-excel">제품별 주문 현황 Excel</button><button class="btn neutral" data-action="pickup-excel">'+t('상품 수령 목록 Excel','Retraits (Excel)')+'</button></div>'+orderViewTabs()+'<div class="toolbar"><select class="select" id="product-order-sort"><option value="name">상품명순</option><option value="qty">주문량 높은 순</option><option value="amount">주문금액 높은 순</option></select><span class="muted tiny">'+(fr?rows.length+' produits · '+store.orders.filter(o=>o.status!=='canceled').length+' commandes valides':'상품 '+rows.length+'개 · 유효 주문 '+store.orders.filter(o=>o.status!=='canceled').length+'건')+'</span></div><div class="sheet"><table style="min-width:1040px"><colgroup><col style="width:86px"><col style="width:280px"><col style="width:150px"><col style="width:150px"><col style="width:170px"></colgroup><thead><tr><th>사진</th><th>상품명</th><th>현재 판매단가</th><th>'+t('최초 수량','Quantité initiale')+'</th><th>'+t('취소 수량','Quantité annulée')+'</th><th>'+t('미수령 환불 수량','Non remis à rembourser')+'</th><th>'+t('유효 수량','Quantité active')+'</th><th>'+t('제품 손실 수량','Quantité perdue')+'</th><th title="'+t('최소 박스 발주 시 예상 잔여 수량','Reliquat prévu après achat des cartons nécessaires')+'">'+t('남는 수량','Quantité restante')+'</th><th>누적 주문금액</th></tr></thead><tbody>'+rows.map(p=>'<tr data-action="product-order-detail" data-id="'+esc(p.id)+'" style="cursor:pointer"><td>'+(p.photo?'<img src="'+esc(p.photo)+'" alt="" class="thumb" style="object-fit:cover">':'<div class="thumb">📦</div>')+'</td><td><b>'+esc((fr?p.fr:p.ko)||p.ko||p.fr||'상품')+'</b><div class="muted tiny">'+(fr?p.orders.length+' commandes · Voir les détails ›':'주문 '+p.orders.length+'건 · 상세 보기 ›')+'</div></td><td>'+ (p.price==null?'—':money(p.price))+'</td><td>'+p.initialQty+'</td><td class="canceled-line">'+p.canceledQty+'</td><td>'+p.shortageQty+'</td><td><b>'+p.qty+'</b></td><td>'+p.lossQty+'</td><td>'+remaining(p)+'</td><td><b>'+money(p.amountCents/100)+'</b></td></tr>').join('')+'</tbody><tfoot><tr><th colspan="3">합계</th><th>'+rows.reduce((n,p)=>n+p.initialQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.canceledQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.shortageQty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.qty,0)+'</th><th>'+rows.reduce((n,p)=>n+p.lossQty,0)+'</th><th>'+remaining({remainingQty:totalRemaining})+'</th><th>'+money(rows.reduce((n,p)=>n+p.amountCents,0)/100)+'</th></tr></tfoot></table></div></section>';
  $('#product-order-sort').value=store.productOrderSort;
 }
 function productOrderDetail(id){const p=productOrderRows().find(row=>row.id===id);if(!p)return;modal((fr?p.fr:p.ko)||p.ko||p.fr||'상품 주문 상세','주문 당시 판매가격으로 계산된 누적 매출',p.orders.length?p.orders.map(o=>'<div class="modal-row"><span><b>'+esc(o.name)+'</b><div class="muted tiny">'+esc(o.ref)+'</div></span><span>'+o.qty+(fr?' unité(s) · ':'개 · ')+money(o.amountCents/100)+'</span></div>').join(''):'<p>주문이 없는 상품입니다.</p>','<button class="btn neutral" data-action="close">닫기</button>')}
@@ -588,8 +590,8 @@ function orderWorkbook(name,headers,rows,widths={}){
 function exportProductOrders(){
  const t=language;
  orderWorkbook('ASICC-product-orders',[t('상품명','Produit'),t('판매가 EUR','Prix EUR'),
-  t('최초 수량','Quantité initiale'),t('취소 수량','Quantité annulée'),t('미수령 환불 수량','Non remis à rembourser'),t('유효 수량','Quantité active'),t('유효 상품 합계 EUR','Total articles EUR')],
-  productOrderRows().map(row=>[(fr?row.fr:row.ko)||row.ko||row.fr,row.price,row.initialQty,row.canceledQty,row.shortageQty,row.qty,row.amountCents/100]));
+  t('최초 수량','Quantité initiale'),t('취소 수량','Quantité annulée'),t('미수령 환불 수량','Non remis à rembourser'),t('유효 수량','Quantité active'),t('유효 상품 합계 EUR','Total articles EUR'),t('제품 손실 수량','Quantité perdue')],
+  productOrderRows().map(row=>[(fr?row.fr:row.ko)||row.ko||row.fr,row.price,row.initialQty,row.canceledQty,row.shortageQty,row.qty,row.amountCents/100,row.lossQty||0]));
 }
 function exportPickupOrders(){
  const t=language;
@@ -606,11 +608,11 @@ function exportOrderList(){
  const canceled=order=>(order.canceledItems||[]).map(item=>name(item)+' × '+item.qty).join(' ; ');
  orderWorkbook('ASICC-orders',[t('주문번호','Référence'),t('주문자','Nom'),t('상품 주문내역','Articles commandés'),t('취소 상품내역','Articles annulés'),t('미수령 환불 상품','Articles non remis à rembourser'),t('최초 수량','Quantité initiale'),t('유효 수량','Quantité active'),
   t('취소 수량','Quantité annulée'),t('미수령 환불 수량','Non remis à rembourser'),t('최초 주문금액','Montant initial'),t('현재 주문금액','Montant actuel'),t('실제 입금','Encaissement'),
-  t('환불 대기','Remboursement dû'),t('환불 완료','Remboursé'),t('실제 순입금','Solde net'),t('추가 입금','Complément dû'),t('결제 상태','État de paiement'),t('기부 처리 EUR','Don consenti EUR'),t('대체 상품 처리 EUR','Remplacement EUR'),t('기타 내부처리 EUR','Autre règlement interne EUR')],
+  t('환불 대기','Remboursement dû'),t('환불 완료','Remboursé'),t('실제 순입금','Solde net'),t('추가 입금','Complément dû'),t('결제 상태','État de paiement'),t('기부 처리 EUR','Don consenti EUR'),t('대체 상품 처리 EUR','Remplacement EUR'),t('기타 내부처리 EUR','Autre règlement interne EUR'),t('주문 유형','Type de commande'),t('HelloAsso 결제번호','Référence HelloAsso'),t('카드 입금 예정 EUR','Versement carte attendu EUR'),t('HelloAsso 입금 참조','Référence du versement')],
   filteredOrders().map(order=>{const p=order.payment;return [order.ref,order.name,active(order),canceled(order),(order.shortageItems||[]).map(item=>name(item)+' × '+item.qty).join(' ; '),quantity(order.originalItems),
    order.status==='canceled'?0:order.items.reduce((n,row)=>n+row[1],0),quantity(order.canceledItems),quantity(order.shortageItems),...[
     p?.original,p?.due,p?.deposited,p?.reservedRefund,p?.refunded,p?.net,order.bankConfirmedAt?p?.additionalDue:0,
-   ].map(n=>(n||0)/100),p?.state||order.status,...[p?.donation,p?.replacement,p?.otherResolution].map(n=>(n||0)/100)];}),{2:80,3:65});
+   ].map(n=>(n||0)/100),p?.state||order.status,...[p?.donation,p?.replacement,p?.otherResolution].map(n=>(n||0)/100),(order.source==='onsite'?t('현장판매 · HelloAsso','Vente sur place · HelloAsso'):order.source||'web'),order.helloAssoCardReference||'',(p?.cardReceivable||0)/100,order.helloAssoPayoutReference||''];}),{2:80,3:65});
 }
 
 const orderColumns=['ref','name','date','deadline','phone','email','items','amount','refund','reported','paid','note','status','manage'];
@@ -629,7 +631,7 @@ function compareOrders(a,b){
 const orderFields=['주문번호','주문자','주문일시',fr?'Échéance de paiement':'개인별 송금 마감','연락처','이메일','상품 주문내역','총 주문액',fr?'Remboursement':'환불액','송금 신고','은행 입금 확인','비고','주문 상태','관리'];
 const paymentOverdue=o=>o.status==='unpaid'&&Date.parse(o.paymentDeadline)<Date.now();
 function filteredOrders(){return store.orders.filter(o=>(store.orderFilter==='all'||(store.orderFilter==='overdue'?paymentOverdue(o):store.orderFilter==='pending'?o.status==='reported':o.status===store.orderFilter))&&[o.ref,o.name,o.phone,o.email,o.memo,orderSource(o),o.parentOrderRef,...o.items.map(i=>i[0])].join(' ').toLowerCase().includes(store.search.toLowerCase())).sort(compareOrders)}
-function renderOrders(){let ls=filteredOrders();const filters=[['all','전체'],['pending','송금 신고 · 확인 대기'],['unpaid','송금 신고 없음'],['overdue',fr?'Virement non signalé à temps':'송금 기한 초과'],['partial',fr?'Paiement partiel':'부분 입금'],['confirmed','입금 확인'],['canceled','취소']];app.innerHTML=eventHead()+tabs()+'<section class="tabbody"><div class="toolbar"><div><h2>주문관리</h2><p class="muted small">PC는 엑셀형 주문표 · 모바일은 카드형 주문 목록</p></div><div class="actions"><span class="muted small">주문 1건당 1행</span>'+(canManageOrder()?'<button class="btn primary" data-action="manual-order">＋ 전화 주문·추가 구매</button>':'')+'</div></div>'+banner('<b>'+adminText('은행 입금 확인 대기')+' '+store.orders.filter(o=>o.status==='reported').length+(fr?'':'건')+'</b> '+adminText('· 고객의 송금 신고만으로 주문이 확정되지 않습니다.'),'warning')+'<div class="toolbar"><div class="actions"><input class="search" id="order-search" placeholder="이름 · 주문번호 · 연락처 · 비고 검색" value="'+esc(store.search)+'"><label class="mobile-order-sort">'+(fr?'Trier':'정렬')+'<select id="order-mobile-sort">'+orderFields.slice(0,-1).map((label,i)=>'<option value="'+orderColumns[i]+'">'+label+'</option>').join('')+'</select></label><button class="btn neutral columns-desktop" data-action="column-reset">'+(fr?'Réinitialiser les colonnes':'열 초기화')+'</button></div><span class="muted tiny">'+(fr?'Total : '+store.orders.length:'전체 '+store.orders.length+'건')+'</span></div><div class="filters">'+filters.map(([f,t])=>'<button class="filter '+(f===store.orderFilter?'active':'')+'" data-action="order-filter" data-value="'+f+'">'+t+' ('+store.orders.filter(o=>f==='all'||(f==='overdue'?paymentOverdue(o):f==='pending'?o.status==='reported':o.status===f)).length+')</button>').join('')+'</div><div class="sheet"><table style="min-width:1470px"><colgroup>'+[110,110,95,110,126,160,195,105,115,118,125,90,112,105].map(x=>'<col style="width:'+x+'px">').join('')+'</colgroup><thead><tr>'+orderFields.map((x,i)=>'<th data-column-id="'+orderColumns[i]+'"'+(store.sortKey===orderColumns[i]?' aria-sort="'+(store.sortAsc?'ascending':'descending')+'"':'')+'>'+(i===orderFields.length-1?x:'<button class="column-sort" data-action="order-sort-column" data-key="'+orderColumns[i]+'">'+x+(store.sortKey===orderColumns[i]?(store.sortAsc?' ↑':' ↓'):'')+'</button>')+'</th>').join('')+'</tr></thead><tbody>'+ls.map(o=>{const st=statuses[o.status];return '<tr><td class="sticky-one"><b style="color:var(--wine)">'+esc(o.ref)+'</b><div class="muted tiny">'+orderSource(o)+'</div></td><td class="sticky-two"><b>'+esc(o.name)+'</b></td><td class="tiny">'+esc(dateLabel(o.createdAt))+'</td><td class="'+(paymentOverdue(o)?'negative-margin':'')+'">'+esc(formatParisPaymentDeadline(o.paymentDeadline,fr?'fr':'ko'))+'</td><td>'+esc(o.phone)+'</td><td class="tiny">'+esc(o.email)+'</td><td>'+orderLines(o)+'</td><td>'+orderAmounts(o)+'</td><td>'+(o.payment?.refunded?money(o.payment.refunded/100):'—')+refundAmountNotes(o)+'</td><td><span class="state '+(o.status==='reported'||o.status==='confirmed'?'reported':'unpaid')+'">'+(o.status==='reported'||o.status==='confirmed'?'신고 완료':'미신고')+'</span>'+transferControl(o)+'</td><td>'+(o.status==='confirmed'?'<span class="state confirmed">'+language('✓ 확인 완료','✓ Paiement reçu')+'</span><br>'+money(o.payment.deposited/100):o.status==='partial'?'<span class="state reported">'+money(o.payment.deposited/100)+' / '+money(o.payment.due/100)+'</span><br><button class="linkbtn" data-action="deposit-add" data-id="'+esc(o.id)+'">'+language('추가 입금','Complément')+'</button>':o.status==='canceled'?'—':'<button class="linkbtn dark" data-action="confirm" data-id="'+o.id+'">입금 확인</button>')+'</td><td>'+(o.memo?'<button class="linkbtn warn" data-action="order-detail" data-id="'+o.id+'">● 비고 있음</button>':'—')+'</td><td><span class="state '+st[1]+'">'+st[0]+'</span></td><td><button class="linkbtn" data-action="order-detail" data-id="'+o.id+'">상세 보기</button></td></tr>'}).join('')+'</tbody></table></div><div class="order-cards">'+ls.map(o=>'<div class="order-card" data-action="order-detail" data-id="'+o.id+'"><div class="toolbar"><div><b style="color:var(--wine)">'+esc(o.ref)+'</b><div class="muted tiny">'+orderSource(o)+'</div><p style="margin-top:4px"><b>'+esc(o.name)+'</b></p></div><span class="state '+o.status+'">'+statuses[o.status][0]+'</span></div><div class="toolbar" style="margin-top:11px"><strong>'+money(total(o))+'</strong><span class="muted small">'+esc(dateLabel(o.createdAt))+' · '+esc(formatParisPaymentDeadline(o.paymentDeadline,fr?'fr':'ko'))+(o.memo?(fr?' · 📝 Remarque':' · 📝 비고'):'')+' ›</span></div></div>').join('')+'</div><div class="footbar"><span class="muted small">'+(fr?ls.length+' commandes affichées · Toute correction est motivée et enregistrée par l’administration.':'표시 '+ls.length+'건 · 접수된 주문의 정정은 운영진이 사유와 이력을 남겨 처리합니다.')+'</span></div></section>';$('#order-mobile-sort').value=store.sortKey||'date'}
+function renderOrders(){let ls=filteredOrders();const filters=[['all','전체'],['pending','송금 신고 · 확인 대기'],['unpaid','송금 신고 없음'],['overdue',fr?'Virement non signalé à temps':'송금 기한 초과'],['partial',fr?'Paiement partiel':'부분 입금'],['confirmed',language('결제 확인 (카드 포함)','Paiements confirmés (carte comprise)')],['canceled','취소']];app.innerHTML=eventHead()+tabs()+'<section class="tabbody"><div class="toolbar"><div><h2>주문관리</h2><p class="muted small">PC는 엑셀형 주문표 · 모바일은 카드형 주문 목록</p></div><div class="actions"><span class="muted small">주문 1건당 1행</span>'+(canManageOrder()?'<button class="btn primary" data-action="manual-order">＋ 전화 주문·추가 구매</button>':'')+(canOnsite()?'<button class="btn primary" data-action="onsite-sale">'+language('＋ 현장판매','＋ Vente sur place')+'</button>':'')+'</div></div>'+banner('<b>'+adminText('은행 입금 확인 대기')+' '+store.orders.filter(o=>o.status==='reported').length+(fr?'':'건')+'</b> '+adminText('· 고객의 송금 신고만으로 주문이 확정되지 않습니다.'),'warning')+'<div class="toolbar"><div class="actions"><input class="search" id="order-search" placeholder="이름 · 주문번호 · 연락처 · 비고 검색" value="'+esc(store.search)+'"><label class="mobile-order-sort">'+(fr?'Trier':'정렬')+'<select id="order-mobile-sort">'+orderFields.slice(0,-1).map((label,i)=>'<option value="'+orderColumns[i]+'">'+label+'</option>').join('')+'</select></label><button class="btn neutral columns-desktop" data-action="column-reset">'+(fr?'Réinitialiser les colonnes':'열 초기화')+'</button></div><span class="muted tiny">'+(fr?'Total : '+store.orders.length:'전체 '+store.orders.length+'건')+'</span></div><div class="filters">'+filters.map(([f,t])=>'<button class="filter '+(f===store.orderFilter?'active':'')+'" data-action="order-filter" data-value="'+f+'">'+t+' ('+store.orders.filter(o=>f==='all'||(f==='overdue'?paymentOverdue(o):f==='pending'?o.status==='reported':o.status===f)).length+')</button>').join('')+'</div><div class="sheet"><table style="min-width:1470px"><colgroup>'+[110,110,95,110,126,160,195,105,115,118,125,90,112,105].map(x=>'<col style="width:'+x+'px">').join('')+'</colgroup><thead><tr>'+orderFields.map((x,i)=>'<th data-column-id="'+orderColumns[i]+'"'+(store.sortKey===orderColumns[i]?' aria-sort="'+(store.sortAsc?'ascending':'descending')+'"':'')+'>'+(i===orderFields.length-1?x:'<button class="column-sort" data-action="order-sort-column" data-key="'+orderColumns[i]+'">'+x+(store.sortKey===orderColumns[i]?(store.sortAsc?' ↑':' ↓'):'')+'</button>')+'</th>').join('')+'</tr></thead><tbody>'+ls.map(o=>{const st=statuses[o.status];return '<tr><td class="sticky-one"><b style="color:var(--wine)">'+esc(o.ref)+'</b><div class="muted tiny">'+orderSource(o)+'</div></td><td class="sticky-two"><b>'+esc(o.name)+'</b></td><td class="tiny">'+esc(dateLabel(o.createdAt))+'</td><td class="'+(paymentOverdue(o)?'negative-margin':'')+'">'+esc(formatParisPaymentDeadline(o.paymentDeadline,fr?'fr':'ko'))+'</td><td>'+esc(o.phone)+'</td><td class="tiny">'+esc(o.email)+'</td><td>'+orderLines(o)+'</td><td>'+orderAmounts(o)+'</td><td>'+(o.payment?.refunded?money(o.payment.refunded/100):'—')+refundAmountNotes(o)+'</td><td><span class="state '+(o.status==='reported'||o.status==='confirmed'?'reported':'unpaid')+'">'+(o.source==='onsite'?language('카드','Carte'):(o.status==='reported'||o.status==='confirmed'?'신고 완료':'미신고'))+'</span>'+transferControl(o)+'</td><td>'+(o.payment?.cardReceivable?'<span class="state reported">'+language('카드 결제 · 입금 대기','Carte payée · versement attendu')+'</span><br>'+money(o.payment.cardReceivable/100)+'<br><button class="linkbtn" data-action="hello-payout" data-id="'+esc(o.id)+'">'+language('입금 등록','Enregistrer le versement')+'</button>':o.status==='confirmed'?'<span class="state confirmed">'+language('✓ 확인 완료','✓ Paiement reçu')+'</span><br>'+money(o.payment.deposited/100):o.status==='partial'?'<span class="state reported">'+money(o.payment.deposited/100)+' / '+money(o.payment.due/100)+'</span><br><button class="linkbtn" data-action="deposit-add" data-id="'+esc(o.id)+'">'+language('추가 입금','Complément')+'</button>':o.status==='canceled'?'—':'<button class="linkbtn dark" data-action="confirm" data-id="'+o.id+'">입금 확인</button>')+'</td><td>'+(o.memo?'<button class="linkbtn warn" data-action="order-detail" data-id="'+o.id+'">● 비고 있음</button>':'—')+'</td><td><span class="state '+st[1]+'">'+(o.payment?.cardReceivable?language('입금 예정','Versement attendu'):st[0])+'</span></td><td><button class="linkbtn" data-action="order-detail" data-id="'+o.id+'">상세 보기</button></td></tr>'}).join('')+'</tbody></table></div><div class="order-cards">'+ls.map(o=>'<div class="order-card" data-action="order-detail" data-id="'+o.id+'"><div class="toolbar"><div><b style="color:var(--wine)">'+esc(o.ref)+'</b><div class="muted tiny">'+orderSource(o)+'</div><p style="margin-top:4px"><b>'+esc(o.name)+'</b></p></div><span class="state '+o.status+'">'+(o.payment?.cardReceivable?language('카드 결제 · 입금 대기','Carte payée · versement attendu'):statuses[o.status][0])+'</span></div><div class="toolbar" style="margin-top:11px"><strong>'+money(total(o))+'</strong><span class="muted small">'+esc(dateLabel(o.createdAt))+' · '+esc(formatParisPaymentDeadline(o.paymentDeadline,fr?'fr':'ko'))+(o.memo?(fr?' · 📝 Remarque':' · 📝 비고'):'')+' ›</span></div></div>').join('')+'</div><div class="footbar"><span class="muted small">'+(fr?ls.length+' commandes affichées · Toute correction est motivée et enregistrée par l’administration.':'표시 '+ls.length+'건 · 접수된 주문의 정정은 운영진이 사유와 이력을 남겨 처리합니다.')+'</span></div></section>';$('#order-mobile-sort').value=store.sortKey||'date'}
 function transferControl(order){
  if(order.status==='canceled'||order.bankConfirmedAt||!canManageOrder())return '';
  if(order.status==='reported'&&order.transferReportSource!=='admin')return '';
@@ -657,24 +659,25 @@ function orderModal(id){
  const payment=order.payment,t=language;
  const amounts=payment?[
   [t('최초 주문금액','Montant initial'),payment.original],[t('현재 유효 주문금액','Montant actuel'),payment.due],
-  [t('실제 입금액','Montant encaissé'),payment.deposited],[t('환불 대기액','Remboursement en attente'),payment.reservedRefund],
+  [t('실제 입금액','Montant encaissé'),payment.deposited],...(order.source==='onsite'?[[t('HelloAsso 입금 예정액','Versement HelloAsso attendu'),payment.cardReceivable||0]]:[]),[t('환불 대기액','Remboursement en attente'),payment.reservedRefund],
   [t('미등록 반환 필요액','Remboursement à enregistrer'),Math.max(0,payment.refundDue-payment.reservedRefund)],
   [t('실제 환불 완료액','Montant remboursé'),payment.refunded],[t('기부 처리','Don consenti'),payment.donation||0],[t('대체 상품 처리','Remplacement'),payment.replacement||0],[t('기타 내부처리','Autre règlement interne'),payment.otherResolution||0],[t('실제 순입금액','Montant net reçu'),payment.net],
   [t('추가 입금 필요액','Complément à verser'),order.bankConfirmedAt?payment.additionalDue:0],
  ]:[];
  const rows=amounts.map(([label,value])=>'<div class="modal-row"><span>'+label+'</span><b>'+money(value/100)+'</b></div>').join('');
- const cancel=order.status!=='canceled'&&(order.bankConfirmedAt||canReconcile())?
+ const cancel=order.source!=='onsite'&&order.status!=='canceled'&&(order.bankConfirmedAt||canReconcile())?
   '<button class="btn neutral" data-action="'+(order.bankConfirmedAt?'order-payments':'cancel-order')+'" data-id="'+esc(id)+'">'+t('주문 취소','Annuler la commande')+'</button>':'';
  modal(t('주문 상세','Détail de la commande'),order.ref+' · '+order.name,
   '<article class="order-print-body"><p>ASICC · '+esc(selectedEvent()?.name)+'</p><h3>'+esc(order.ref)+'</h3>'+
   '<p>'+esc(order.name)+' · '+esc(dateLabel(order.createdAt))+'</p><p>'+esc(orderSource(order))+'</p>'+
-  '<h3>'+t('상품 주문내역','Articles de la commande')+'</h3>'+orderLines(order)+
+  (order.source==='onsite'?'<p> HelloAsso · '+esc(order.helloAssoSaleDate)+' · '+esc(order.helloAssoCardReference)+(order.helloAssoPayoutReference?' · '+esc(order.helloAssoPayoutReference):'')+'</p>':'')+'<h3>'+t('상품 주문내역','Articles de la commande')+'</h3>'+orderLines(order)+
   '<h3>'+t('입금 및 환불 내역','Paiements et remboursements')+'</h3>'+rows+
   '</article>'+(order.memo?'<p>'+esc(order.memo)+'</p>':''),
   orderTools(order)+'<button class="btn neutral" data-action="print-order">'+t('주문서 출력','Imprimer la commande')+'</button>'+
   cancel+'<button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
 }
 function orderTools(order){
+ if(order.source==='onsite')return order.payment?.cardReceivable?'<button class="btn primary" data-action="hello-payout" data-id="'+esc(order.id)+'">'+language('HelloAsso 실제 입금 등록','Enregistrer le versement HelloAsso')+'</button>':'<button class="btn neutral" data-action="order-payments" data-id="'+esc(order.id)+'">'+language('입금 이력','Historique du versement')+'</button>';
  let buttons='';
  if(canManageOrder()&&order.status!=='canceled'){
   buttons+='<button class="btn primary" data-action="order-correct" data-id="'+esc(order.id)+'">'+language('주문 수정 / 부분 취소','Modifier / annuler partiellement')+'</button>';
@@ -690,6 +693,87 @@ function orderTools(order){
 }
 let manualRequest;
 const language=(ko,french)=>fr?french:ko;
+const todayParis=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+let onsiteRequest;
+function onsiteSaleModal(){
+ const t=language,products=store.products.filter(p=>Number(p.sale)>0);
+ const productRows=products.map(p=>'<label class="modal-row"><span>'+esc(fr?p.fr:p.ko)+' · '+money(p.sale)+'</span><input class="cell" type="number" min="0" max="100" step="1" value="0" data-onsite-item="'+esc(p.id)+'" data-price="'+Math.round(p.sale*100)+'"></label>').join('');
+ modal(t('현장판매 등록 · HelloAsso','Vente sur place · HelloAsso'),selectedEvent().name,
+  '<p class="notice">'+t('실제 카드결제 및 상품 전달이 완료된 현장판매만 기록합니다. 통장 입금은 별도로 확인하며 고객에게 메일을 보내지 않습니다.','Enregistrez uniquement les ventes effectivement payées par carte et remises. Le versement bancaire est enregistré séparément, sans e-mail.')+'</p>'+
+  '<div class="form-grid"><label class="field">'+t('판매일','Date de vente')+'<input type="date" id="onsite-date" max="'+todayParis()+'" value="'+todayParis()+'"></label><label class="field">'+t('구매자명 (선택)','Nom (facultatif)')+'<input id="onsite-name" maxlength="100"></label>'+
+  '<label class="field">'+t('HelloAsso 카드 결제번호 (필수)','Référence de paiement HelloAsso (obligatoire)')+'<input id="onsite-ref" maxlength="160"></label><label class="field">'+t('담당자','Responsable')+'<input id="onsite-operator" maxlength="120" value="'+esc(bazaarAuth.currentUser?.displayName||'')+'"></label></div>'+
+  '<h3>'+t('실제 판매 상품','Articles vendus')+'</h3>'+productRows+'<p><b id="onsite-total"></b></p><label class="field">'+t('확인된 카드결제액 (€)','Montant carte vérifié (€)')+'<input type="number" id="onsite-amount" min="0.01" step="0.01"></label>'+
+  '<label class="field"><span><input type="checkbox" id="onsite-confirm"> '+t('실제 결제 및 상품 전달 완료, 중복 등록이 아님을 확인','Paiement et remise effectués ; aucune inscription en double')+'</span></label>',
+  '<button class="btn primary" data-action="onsite-save">'+t('현장판매 저장','Enregistrer la vente')+'</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
+ const update=()=>{$('#onsite-total').textContent=t('총 판매액 ','Total : ')+money([...root.querySelectorAll('[data-onsite-item]')].reduce((n,x)=>n+(Number(x.value)||0)*Number(x.dataset.price),0)/100);};
+ root.querySelectorAll('[data-onsite-item]').forEach(x=>x.addEventListener('input',update));update();
+}
+async function saveOnsite(){
+ const items=[...root.querySelectorAll('[data-onsite-item]')].map(x=>({id:x.dataset.onsiteItem,qty:Number(x.value),priceCents:Number(x.dataset.price)}));
+ const data={eventId:selectedEvent().id,actualDate:$('#onsite-date').value,name:$('#onsite-name').value.trim(),cardReference:$('#onsite-ref').value.trim(),operator:$('#onsite-operator').value.trim(),cardAmountCents:Math.round(Number($('#onsite-amount').value)*100),items:items.filter(i=>i.qty>0),confirm:$('#onsite-confirm').checked};
+ if(items.some(i=>!Number.isInteger(i.qty)||i.qty<0||i.qty>100)||!data.confirm||!data.cardReference||!data.actualDate||!data.operator||!data.items.length||data.cardAmountCents!==data.items.reduce((n,i)=>n+i.qty*i.priceCents,0))throw Error(language('수량, 카드 결제액, 결제번호 및 실제 전달 확인을 확인하세요.','Vérifiez les quantités, le montant carte, la référence et la remise.'));
+ if(!confirm(language('현장판매 주문을 추가할까요? 실제 은행 입금은 아직 기록하지 않습니다.','Ajouter cette vente ? Aucun versement bancaire n’est encore enregistré.')))return;
+ const signature=JSON.stringify(data);if(onsiteRequest?.signature!==signature)onsiteRequest={signature,id:crypto.randomUUID().replaceAll('-','')};
+ const result=await request('createOnsiteSale',{...data,requestId:onsiteRequest.id});onsiteRequest=null;closeModal();await load();orderModal(result.id);
+}
+function helloPayoutModal(id){
+ const order=store.orders.find(o=>o.id===id);if(!order?.payment?.cardReceivable)return;
+ const t=language;
+ modal(t('HelloAsso 실제 입금 등록','Enregistrer le versement HelloAsso'),order.ref+' · '+order.helloAssoCardReference,
+  '<p>'+t('카드결제 확인액','Montant carte confirmé')+' · <b>'+money(order.payment.cardReceivable/100)+'</b></p><p class="notice">'+t('은행에 실제 입금된 금액 중 이 주문에 배정한 금액을 기록하세요. 묶음 입금은 같은 은행 참조를 사용하고 주문별 금액을 배정합니다.','Enregistrez la part du versement bancaire réellement reçue pour cette commande. Pour un versement groupé, utilisez la même référence bancaire et attribuez le montant de chaque commande.')+'</p>'+
+  '<div class="form-grid"><label class="field">'+t('실제 입금일','Date du versement')+'<input id="hello-date" type="date" max="'+todayParis()+'" value="'+todayParis()+'"></label><label class="field">'+t('배정 입금액 (€)','Montant attribué (€)')+'<input type="number" id="hello-amount" min="0.01" step="0.01" value="'+(order.payment.cardReceivable/100)+'"></label><label class="field">'+t('통장 입금 참조','Référence bancaire')+'<input id="hello-ref" maxlength="160"></label><label class="field">'+t('담당자','Responsable')+'<input id="hello-operator" maxlength="120" value="'+esc(bazaarAuth.currentUser?.displayName||'')+'"></label></div>',
+  '<button class="btn primary" data-action="hello-save" data-id="'+esc(id)+'">'+t('실제 입금 확인','Confirmer le versement')+'</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
+}
+let helloRequest;
+async function saveHelloPayout(id){
+ const order=store.orders.find(o=>o.id===id);
+ const data={eventId:selectedEvent().id,id,actualDate:$('#hello-date').value,amountCents:Math.round(Number($('#hello-amount').value)*100),reference:$('#hello-ref').value.trim(),operator:$('#hello-operator').value.trim(),payer:'HelloAsso',confirm:true};
+ if(!data.actualDate||!data.reference||!data.operator||data.amountCents!==order.payment.cardReceivable)throw Error(language('실제 배정 입금액, 날짜, 참조 및 담당자를 확인하세요.','Vérifiez le montant attribué, la date, la référence et le responsable.'));
+ if(!confirm(language('실제 은행 입금을 확인했습니까?','Le versement bancaire a-t-il bien été reçu ?')))return;
+ const signature=JSON.stringify(data);if(helloRequest?.signature!==signature)helloRequest={signature,id:crypto.randomUUID().replaceAll('-','')};
+ await request('recordHelloAssoPayout',{...data,requestId:helloRequest.id});helloRequest=null;closeModal();await load();orderModal(id);
+}
+const lossKinds=()=>[['lost',language('분실','Perte')],['misdelivery',language('오배송','Remise erronée')],['replacement',language('대체품 제공','Article de remplacement')],['damaged',language('파손·폐기','Casse / mise au rebut')],['other',language('기타','Autre')]];
+const activeLosses=()=> (eventFinancialRecord.losses||[]).filter(r=>!r.voidedAt);
+const activeLossCents=()=>activeLosses().reduce((n,r)=>n+r.amountCents,0);
+function lossPanel(locked){
+ const t=language,rows=activeLosses(),name=k=>lossKinds().find(x=>x[0]===k)?.[1]||k;
+ return '<section class="panel pad"><div class="toolbar"><h3>'+t('제품 손실 장부','Registre des pertes de produits')+'</h3><button class="btn primary" data-action="loss-add" '+(locked?'disabled':'')+'>'+t('＋ 손실 등록','＋ Enregistrer une perte')+'</button></div>'+
+ '<p class="notice">'+t('분실, 오배송, 대체품 등의 실제 사용·소실 수량과 매입원가를 기록합니다. 구매비에 포함된 원가는 별도 손실로 표시하며 두 번 차감하지 않습니다.','Enregistrez les quantités réellement perdues ou utilisées et leur coût d’achat. Les coûts déjà compris dans les achats sont ventilés, sans double déduction.')+'</p>'+
+ '<p><b>'+t('손실 수량','Quantité perdue')+' '+rows.reduce((n,r)=>n+r.qty,0)+' · '+money(activeLossCents()/100)+'</b></p><div class="sheet"><table><thead><tr>'+[t('상품','Produit'),t('수량','Qté'),t('유형','Type'),t('원가','Coût'),t('관련 주문','Commande liée'),t('일자·담당자·사유','Date · responsable · motif'),t('관리','Gestion')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(fr?r.titleFr:r.titleKo)+'</td><td>'+r.qty+'</td><td>'+esc(name(r.kind))+'</td><td>'+money(r.amountCents/100)+'</td><td>'+esc(r.orderRef)+'</td><td>'+esc(r.actualDate+' · '+r.operator+' · '+r.reason)+'</td><td><button class="linkbtn warn" data-action="loss-void" data-id="'+esc(r.id)+'" '+(locked?'disabled':'')+'>'+t('정정 취소','Annuler la saisie')+'</button></td></tr>').join('')+'</tbody></table></div>'+
+ '<button class="btn neutral" data-action="loss-excel">'+t('손실 장부 Excel','Pertes Excel')+'</button></section>';
+}
+function lossModal(orderId){
+ const t=language,products=store.products.filter(p=>Number(p.pack)>0&&p.buy!==''&&Number(p.buy)>=0);
+ modal(t('제품 손실 등록','Enregistrer une perte'),selectedEvent().name,
+  '<p class="notice">'+t('동일한 상품의 소실을 두 번 등록하지 마세요. 대체품은 실제 제공된 상품과 수량을 기록합니다. 원가는 행사 상품 매입 TTC 기준입니다.','Ne saisissez pas deux fois la même perte. Pour un remplacement, indiquez l’article réellement fourni. Coût TTC d’achat du produit.')+'</p>'+
+  '<div class="form-grid"><label class="field">'+t('손실 유형','Type')+'<select id="loss-kind">'+lossKinds().map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label>'+
+  '<label class="field">'+t('실제 소실/제공된 상품','Article perdu / fourni')+'<select id="loss-product">'+products.map(p=>'<option value="'+esc(p.id)+'" data-buy="'+Math.round(Number(p.buy)*100)+'" data-pack="'+Number(p.pack)+'">'+esc(fr?p.fr:p.ko)+'</option>').join('')+'</select></label>'+
+  '<label class="field">'+t('수량','Quantité')+'<input id="loss-qty" type="number" min="1" max="10000" step="1" value="1"></label>'+
+  '<label class="field">'+t('관련 주문 (선택)','Commande liée (facultatif)')+'<select id="loss-order"><option value="">—</option>'+store.orders.map(o=>'<option value="'+esc(o.id)+'" '+(o.id===orderId?'selected':'')+'>'+esc(o.ref+' · '+o.name)+'</option>').join('')+'</select></label>'+
+  '<label class="field">'+t('발생일','Date')+'<input id="loss-date" type="date" max="'+todayParis()+'" value="'+todayParis()+'"></label><label class="field">'+t('담당자','Responsable')+'<input id="loss-operator" maxlength="120" value="'+esc(bazaarAuth.currentUser?.displayName||'')+'"></label><label class="field wide">'+t('상세 사유 및 증빙','Motif et preuve')+'<textarea id="loss-reason" maxlength="500"></textarea></label></div><p><strong id="loss-total"></strong></p>',
+  '<button class="btn primary" data-action="loss-save">'+t('손실 기록 저장','Enregistrer la perte')+'</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
+ const update=()=>{const p=$('#loss-product').selectedOptions[0];$('#loss-total').textContent=t('손실 원가 TTC ','Coût de perte TTC : ')+(p?money(Math.round(Number(p.dataset.buy)*Number($('#loss-qty').value)/Number(p.dataset.pack))/100):'—');};
+ $('#loss-product').addEventListener('change',update);$('#loss-qty').addEventListener('input',update);update();
+}
+let lossRequest;
+async function saveLoss(){
+ const data={eventId:selectedEvent().id,revision:eventFinancialRecord.revision,action:'add',kind:$('#loss-kind').value,productId:$('#loss-product').value,qty:Number($('#loss-qty').value),orderId:$('#loss-order').value,actualDate:$('#loss-date').value,operator:$('#loss-operator').value.trim(),reason:$('#loss-reason').value.trim(),confirm:true};
+ if(!data.productId||!Number.isInteger(data.qty)||data.qty<1||!data.actualDate||!data.operator||!data.reason)throw Error(language('상품·수량·사유·담당자를 확인하세요.','Vérifiez l’article, la quantité, le motif et le responsable.'));
+ if(!confirm(language('실제 손실로 기록할까요? 주문 및 환불액은 변경하지 않습니다.','Enregistrer la perte réelle ? La commande et le remboursement restent inchangés.')))return;
+ const signature=JSON.stringify(data);if(lossRequest?.signature!==signature)lossRequest={signature,id:crypto.randomUUID().replaceAll('-','')};
+ eventFinancialRecord=await request('saveEventLoss',{...data,lossId:lossRequest.id});lossRequest=null;closeModal();await load();
+}
+async function voidLoss(id){
+ const reason=prompt(language('손실 기록 정정 취소 사유','Motif d’annulation de la saisie'));if(!reason?.trim())return;
+ const operator=bazaarAuth.currentUser?.displayName||prompt(language('담당자','Responsable'));if(!operator?.trim())return;
+ eventFinancialRecord=await request('saveEventLoss',{eventId:selectedEvent().id,revision:eventFinancialRecord.revision,lossId:id,action:'void',reason,operator,confirm:true});await load();
+}
+function lossExcel(){
+ const t=language;
+ orderWorkbook('ASICC-product-losses',[t('상태','État'),t('상품','Produit'),t('수량','Quantité'),t('유형','Type'),t('손실 원가 EUR','Coût EUR'),t('주문번호','Commande'),t('발생일','Date'),t('담당자','Responsable'),t('사유','Motif'),t('정정 사유','Motif de correction')],(eventFinancialRecord.losses||[]).map(r=>[r.voidedAt?t('정정 취소','Annulé'):t('유효','Valide'),fr?r.titleFr:r.titleKo,r.qty,lossKinds().find(k=>k[0]===r.kind)?.[1]||r.kind,r.amountCents/100,r.orderRef,r.actualDate,r.operator,r.reason,r.voidReason||'']));
+}
+
 function manualOrderModal(parentId,values={}){
  const original=store.orders.find(o=>o.id===parentId);
  const products=store.products.filter(p=>p.active&&p.sale!=='');
@@ -945,7 +1029,7 @@ async function refundTable(selectedId,selectedKey){
  const filters='<div class="actions"><input type="search" id="refund-filter" placeholder="'+t('주문번호, 주문자, 담당자','Commande, client, responsable')+
   '"><select id="refund-status"><option value="">'+t('유효 승인 내역','Approbations valides')+'</option>'+['pending','completed','void'].map(value=>
    '<option value="'+value+'">'+refundStatus(value)+'</option>').join('')+'</select><input type="date" id="refund-date" aria-label="'+t('등록일','Date de création')+'"></div>';
- const internals=internal.length?'<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호','Commande'),t('처리 방식','Traitement'),t('금액','Montant'),t('담당자 · 증빙','Responsable · preuve'),t('관리','Gestion')].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+internal.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(dispositionName(r.resolution.disposition))+(r.resolution.replacement?'<br>'+esc(r.resolution.replacement):'')+'</td><td>'+money(r.resolution.amountCents/100)+'</td><td>'+esc(r.resolution.operator+' · '+dateLabel(r.resolution.at))+'<br>'+esc(r.resolution.reason)+'<br>'+esc(r.resolution.evidence)+'</td><td><button class="linkbtn" data-review-reopen="'+esc(r.id)+'" data-review-order="'+esc(r.orderId)+'">'+t('정정 / 재검토','Corriger / réexaminer')+'</button></td></tr>').join('')+'</tbody></table></div>':'<p class="notice">'+t('승인된 내부처리 내역이 없습니다.','Aucun traitement interne validé.')+'</p>';
+ const internals=internal.length?'<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호','Commande'),t('처리 방식','Traitement'),t('금액','Montant'),t('담당자 · 증빙','Responsable · preuve'),t('관리','Gestion')].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+internal.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(dispositionName(r.resolution.disposition))+(r.resolution.replacement?'<br>'+esc(r.resolution.replacement):'')+'</td><td>'+money(r.resolution.amountCents/100)+'</td><td>'+esc(r.resolution.operator+' · '+dateLabel(r.resolution.at))+'<br>'+esc(r.resolution.reason)+'<br>'+esc(r.resolution.evidence)+'</td><td><button class="linkbtn" data-review-reopen="'+esc(r.id)+'" data-review-order="'+esc(r.orderId)+'">'+t('정정 / 재검토','Corriger / réexaminer')+'</button> <button class="linkbtn" data-action="loss-add" data-id="'+esc(r.orderId)+'">'+t('제품 손실 기록','Enregistrer une perte')+'</button></td></tr>').join('')+'</tbody></table></div>':'<p class="notice">'+t('승인된 내부처리 내역이 없습니다.','Aucun traitement interne validé.')+'</p>';
  modal(t('행사 환불 관리','Remboursements du bazar'),selectedEvent().name,
   '<h3>'+t('처리 결정 대기 · '+candidates.length+'건','Décisions en attente · '+candidates.length)+'</h3><p class="muted small">'+t('주문번호를 눌러 환불 또는 내부처리 방식을 작성하세요. RIB 접수만으로 승인되지 않습니다.','Sélectionnez une commande pour décider du remboursement ou du traitement interne. Le RIB ne vaut pas approbation.')+'</p><div id="refund-candidates">'+partialRefundRequestTable(candidates)+'</div><div id="refund-review-editor"></div>'+
   '<h3 style="margin-top:24px">'+t('최종 승인 환불 장부','Registre des remboursements approuvés')+'</h3>'+filters+'<div class="sheet" id="refund-sheet"></div>'+
@@ -1074,9 +1158,9 @@ async function openOrderPayments(id){
  const list=records.map(row=>'<p>'+esc(dateLabel(row.at))+' · '+(row.type==='refund'?t('환불','Remboursement'):
   row.type==='depositCorrection'?t('입금 정정','Correction du virement'):t('입금','Virement'))+
   ' · '+money((row.correctedAmountCents??row.amountCents)/100)+' · '+esc([row.actualDate,row.payer,row.operator,row.by,row.reason,row.reference,row.note].filter(Boolean).join(' · '))+
-  (row.type==='deposit'?'<button class="linkbtn" data-action="deposit-edit" data-id="'+esc(id)+'" data-entry="'+esc(row.id)+'">'+t('정정','Corriger')+'</button>':'')+'</p>').join('');
+  (row.type==='deposit'&&order.source!=='onsite'?'<button class="linkbtn" data-action="deposit-edit" data-id="'+esc(id)+'" data-entry="'+esc(row.id)+'">'+t('정정','Corriger')+'</button>':'')+'</p>').join('');
  const needsReview=payment.refundDue>payment.reservedRefund||order.hasPartialRefundRequests;
- const cancellation=order.status==='canceled'?'':'<hr><label class="field">'+t('전체 취소 사유','Motif de l’annulation totale')+
+ const cancellation=order.status==='canceled'||order.source==='onsite'?'':'<hr><label class="field">'+t('전체 취소 사유','Motif de l’annulation totale')+
   '<input id="paid-cancel-reason" maxlength="500"></label>'+(selectedEvent()?.status==='active'?
    '<label><input type="checkbox" id="paid-cancel-restore"> '+t('회수한 수량을 판매 재고에 복원','Remettre les unités récupérées en stock')+'</label>':'')+
   '<button class="btn neutral" data-action="paid-cancel" data-id="'+esc(id)+'">'+t('입금된 주문 전체 취소','Annuler la commande payée')+'</button>';
@@ -1232,15 +1316,15 @@ function eventCashTotals(){
  const source=store.orders.map(order=>order.payment).filter(Boolean);
  return source.reduce((total,payment)=>({
   deposited:total.deposited+payment.deposited,refunded:total.refunded+payment.refunded,
-  net:total.net+payment.net,refundDue:total.refundDue+payment.refundDue,reserved:total.reserved+payment.reservedRefund,
+  net:total.net+payment.net,cardReceivable:total.cardReceivable+(payment.cardReceivable||0),refundDue:total.refundDue+payment.refundDue,reserved:total.reserved+payment.reservedRefund,
   donation:total.donation+(payment.donation||0),replacement:total.replacement+(payment.replacement||0),otherResolution:total.otherResolution+(payment.otherResolution||0),
   additionalDue:total.additionalDue+(payment.deposited>0?payment.additionalDue:0)
- }),{deposited:0,refunded:0,net:0,refundDue:0,reserved:0,additionalDue:0,donation:0,replacement:0,otherResolution:0});
+ }),{deposited:0,refunded:0,net:0,cardReceivable:0,refundDue:0,reserved:0,additionalDue:0,donation:0,replacement:0,otherResolution:0});
 }
 function cashRows(){
  const cash=eventCashTotals(),t=(ko,french)=>fr?french:ko;
  return [[t('실제 누적 입금','Encaissements cumulés'),cash.deposited],[t('실제 누적 환불','Remboursements cumulés'),cash.refunded],
-  [t('실제 순입금','Encaissements nets'),cash.net],[t('환불 예약·대기액','Montant réservé aux remboursements'),cash.reserved],
+  [t('실제 순입금','Encaissements nets'),cash.net],[t('HelloAsso 카드 입금 예정액','Versements HelloAsso attendus'),cash.cardReceivable],[t('환불 예약·대기액','Montant réservé aux remboursements'),cash.reserved],
   [t('기부 처리','Dons consentis'),cash.donation],[t('대체 상품 처리','Remplacements'),cash.replacement],[t('기타 내부처리','Autres règlements internes'),cash.otherResolution],
   [t('미등록 반환 필요','Remboursements à enregistrer'),Math.max(0,cash.refundDue-cash.reserved)],
   [t('추가 입금 대기','Compléments attendus'),cash.additionalDue]].map(([label,cents])=>[label,cents/100]);
@@ -1277,12 +1361,13 @@ function financialBoard(estimatedSales,estimatedBuy){
  const replacement=(snapshot?snapshot.replacementCents||0:cash.replacement)/100,donation=(snapshot?snapshot.donationCents||0:cash.donation)/100,otherResolution=(snapshot?snapshot.otherResolutionCents||0:cash.otherResolution)/100;
  const sales=snapshot?snapshot.salesCents/100:estimatedSales+replacement;
  const buy=snapshot?snapshot.purchaseCents/100:confirmedCosts?accountingEvidence().actual/100:estimatedBuy;
- const gross=finance(sales-buy),net=finance(gross+donation+otherResolution-expenseTotal),margin=sales?net/sales*100:0;
+ const loss=(snapshot?snapshot.lossCents||0:activeLossCents())/100,soldCost=buy-loss;
+ const gross=finance(sales-soldCost),net=finance(gross-loss+donation+otherResolution-expenseTotal),margin=sales?net/sales*100:0;
  const confirmed=!!snapshot||confirmedCosts;
  const status=locked?t('정산 확정','Résultat arrêté'):t('정산 미확정','Résultat provisoire');
  const figures=[[t('총매출액','Chiffre d’affaires'),money(sales)],
   [confirmed?t('상품 매입비용 TTC','Achats TTC'):t('예상 매입비용 TTC','Achats estimés TTC'),money(-buy)],
-  [t('매출총이익','Marge brute'),confirmed||buy?money(gross):'—'],
+  [t('판매상품 원가 (손실 분리)','Coût vendu hors pertes'),money(-soldCost)],[t('매출총이익 (손실 차감 전)','Marge brute avant pertes'),confirmed||buy?money(gross):'—'],[t('제품 손실','Pertes de produits'),money(-loss)],
   [t('기부 처리 수입','Dons consentis'),money(donation)],[t('기타 내부처리 수입','Autres règlements internes'),money(otherResolution)],
   [t('기타 지출','Autres dépenses'),money(-expenseTotal)],
   [t('순수익','Résultat net'),confirmed||buy?money(net):'—'],
@@ -1303,7 +1388,7 @@ function financialBoard(estimatedSales,estimatedBuy){
   '<h3>'+t('기타 지출 항목','Autres dépenses')+'</h3><button class="btn primary" data-action="expense-add" '+(locked?'disabled':'')+
   '>'+t('지출 추가','Ajouter une dépense')+'</button></div><div class="sheet"><table><thead><tr><th>'+t('항목명','Libellé')+
   '</th><th>'+t('금액','Montant')+'</th><th>'+t('관리','Gestion')+'</th></tr></thead><tbody>'+lines+'</tbody></table></div>'+
-  '<div class="actions">'+buttons+'</div></section>';
+  lossPanel(locked)+'<div class="actions">'+buttons+'</div></section>';
 }
 function expenseModal(id){const row=(eventFinancialRecord.expenses||[]).find(x=>x.id===id);modal(row?'기타 지출 수정':'기타 지출 추가','현재 선택한 행사에만 저장됩니다.','<div class="form-grid"><label class="field wide">항목명<input id="expense-name" maxlength="120" value="'+esc(row?.name||'')+'"></label><label class="field wide">금액 TTC (€)<input id="expense-amount" type="number" min="0.01" max="1000000" step="0.01" value="'+(row?row.amountCents/100:'')+'"></label></div>','<button class="btn neutral" data-action="close">취소</button><button class="btn primary" data-action="expense-save" data-id="'+esc(row?.id||'')+'">저장</button>')}
 async function persistExpenses(expenses){eventFinancialRecord=await request('saveEventExpenses',{eventId:selectedEvent().id,planned:selectedEvent().status==='draft',revision:eventFinancialRecord.revision,expenses});closeModal();rerender();}
@@ -1335,16 +1420,16 @@ function renderEstimate(){
 function profitExportRows(){
  const snapshot=eventFinancialRecord.finalizedAt&&eventFinancialRecord.snapshot;
  if(snapshot)return {sales:snapshot.salesCents/100,buy:snapshot.purchaseCents/100,other:snapshot.expenseCents/100,
-  gross:(snapshot.salesCents-snapshot.purchaseCents)/100,net:snapshot.profitCents/100,margin:(snapshot.margin??0)*100,expenses:snapshot.expenses,donation:(snapshot.donationCents||0)/100,otherResolution:(snapshot.otherResolutionCents||0)/100};
+  loss:(snapshot.lossCents||0)/100,soldCost:(snapshot.soldCostCents??snapshot.purchaseCents)/100,gross:(snapshot.salesCents-(snapshot.soldCostCents??snapshot.purchaseCents))/100,net:snapshot.profitCents/100,margin:(snapshot.margin??0)*100,expenses:snapshot.expenses,donation:(snapshot.donationCents||0)/100,otherResolution:(snapshot.otherResolutionCents||0)/100};
  const cash=eventCashTotals(),sales=accepted().reduce((n,o)=>n+total(o),0)+cash.replacement/100,donation=cash.donation/100,otherResolution=cash.otherResolution/100;
  const buy=eventFinancialRecord.purchaseCostsConfirmedAt?accountingEvidence().actual/100:vendors().reduce((n,v)=>n+poTotal(v),0);
- const expenses=eventFinancialRecord.expenses||[],other=expenses.reduce((n,x)=>n+x.amountCents,0)/100,gross=finance(sales-buy),net=finance(gross+donation+otherResolution-other);
- return {sales,buy,other,gross,net,margin:sales?net/sales*100:0,expenses,donation,otherResolution};
+ const expenses=eventFinancialRecord.expenses||[],other=expenses.reduce((n,x)=>n+x.amountCents,0)/100,loss=activeLossCents()/100,soldCost=buy-loss,gross=finance(sales-soldCost),net=finance(gross-loss+donation+otherResolution-other);
+ return {sales,buy,other,loss,soldCost,gross,net,margin:sales?net/sales*100:0,expenses,donation,otherResolution};
 }
 function profitLabels(x){
  const t=language;
  return [[t('총매출액','Chiffre d’affaires'),x.sales],[t('상품 매입비용 TTC','Achats TTC'),x.buy],
-  [t('매출총이익','Marge brute'),x.gross],[t('기부 처리 수입','Dons consentis'),x.donation||0],[t('기타 내부처리 수입','Autres règlements internes'),x.otherResolution||0],[t('기타 지출','Autres dépenses'),x.other],[t('순수익','Résultat net'),x.net]];
+  [t('판매상품 원가 (손실 분리)','Coût vendu hors pertes'),x.soldCost],[t('매출총이익 (손실 차감 전)','Marge brute avant pertes'),x.gross],[t('제품 손실','Pertes de produits'),x.loss||0],[t('기부 처리 수입','Dons consentis'),x.donation||0],[t('기타 내부처리 수입','Autres règlements internes'),x.otherResolution||0],[t('기타 지출','Autres dépenses'),x.other],[t('순수익','Résultat net'),x.net]];
 }
 function profitTitle(){return language('ASICC · 전체 바자회 수익 결산','ASICC · Résultat financier du bazar');}
 function profitEventName(){const event=selectedEvent();return (fr?event?.raw?.nameFr:event?.name)||event?.name||'';}
@@ -1377,9 +1462,11 @@ function exportProfitPdf(){
  const values=[...profitLabels(x).map(([label,value])=>[label,money(value)]),
   [t('순수익률','Taux de marge nette'),x.sales?x.margin.toFixed(1)+' %':'—'],...cashRows().map(([label,value])=>[label,money(value)])];
  for(const [label,value] of values){
+  if(y>1580){page();pdf.addPage();blank();y=90;}
   ctx.fillText(label,80,y,780);ctx.textAlign='right';ctx.fillText(value,1150,y);ctx.textAlign='left';
   ctx.strokeStyle='#ded6d4';ctx.beginPath();ctx.moveTo(70,y+18);ctx.lineTo(1170,y+18);ctx.stroke();y+=72;
  }
+ if(y>1500){page();pdf.addPage();blank();y=90;}
  y+=42;ctx.font='bold 28px system-ui';ctx.fillText(t('기타 지출 항목','Autres dépenses'),70,y);y+=55;ctx.font='23px system-ui';
  for(const expense of x.expenses){
   if(y>1650){page();pdf.addPage();blank();y=90;}
@@ -1440,7 +1527,8 @@ function settlementTabs(){
 function cashSettlement(){
  const t=language;
  const groups=[
-  ['paid',t('입금 완료','Payées'),o=>o.status==='confirmed',o=>o.payment.due],
+  ['paid',t('입금 완료','Payées'),o=>o.status==='confirmed'&&!o.payment.cardReceivable,o=>o.payment.due],
+  ['hello',t('HelloAsso 카드 입금 대기','Versements HelloAsso attendus'),o=>o.payment?.cardReceivable>0,o=>o.payment.cardReceivable],
   ['unpaid',t('미입금','Impayées'),o=>o.payment?.state==='unpaid',o=>o.payment.additionalDue],
   ['additional',t('추가 입금 대기','Compléments attendus'),o=>o.status==='partial',o=>o.payment.additionalDue],
   ['pending',t('환불 대기','Remboursements en attente'),o=>o.payment?.reservedRefund>0,o=>o.payment.reservedRefund],
@@ -1454,7 +1542,7 @@ function cashSettlement(){
    '<td><button class="linkbtn" data-action="order-detail" data-id="'+esc(order.id)+'">'+t('상세 보기','Détails')+'</button></td></tr>');
   return '<details class="panel pad" data-cash-group="'+key+'"><summary>'+label+' · '+orders.length+' · '+money(orders.reduce((n,o)=>n+measure(o),0)/100)+'</summary>'+
    '<div class="sheet"><table><tbody>'+rows.join('')+'</tbody></table></div></details>';
- }).join('')+'<div class="actions"><button class="btn primary" data-action="refund-open">'+t('환불 등록','Enregistrer un remboursement')+'</button>'+
+ }).join('')+'<div class="actions">'+(canOnsite()?'<button class="btn primary" data-action="onsite-sale">'+t('현장판매 등록','Vente sur place')+'</button>':'')+'<button class="btn primary" data-action="refund-open">'+t('환불 등록','Enregistrer un remboursement')+'</button>'+
   '<button class="btn neutral" data-action="refund-table">'+t('행사 환불 관리','Remboursements du bazar')+'</button></div>';
 }
 function rerender(){
@@ -2015,6 +2103,14 @@ function handleModalAction(action,button){
   if(row)row.style.outline='2px solid #b52c2c';return true;
  }
  if(action==='restore-additional-contact'){run(button,async()=>{const order=store.orders.find(o=>o.id===id);if(!order||order.email||!order.parentOrderRef)return;if(!confirm(language('연결된 기존 주문의 이메일과 언어만 복구합니다. 메일은 발송하지 않습니다.','Récupérer uniquement l’e-mail et la langue de la commande liée. Aucun envoi.')))return;await request('restoreAdditionalContact',{id,eventId:selectedEvent().id,confirm:true});closeModal();await load();});return true;}
+ if(action==='onsite-sale'&&canOnsite()){onsiteSaleModal();return true;}
+ if(action==='onsite-save'){run(button,saveOnsite);return true;}
+ if(action==='hello-payout'){helloPayoutModal(id);return true;}
+ if(action==='hello-save'){run(button,()=>saveHelloPayout(id));return true;}
+ if(action==='loss-add'){run(button,async()=>{eventFinancialRecord=await request('eventFinancials',{eventId:selectedEvent().id});if(eventFinancialRecord.finalizedAt)throw Error(language('결산을 정정한 뒤 손실을 기록하세요.','Réouvrez les comptes avant de saisir une perte.'));lossModal(id);});return true;}
+ if(action==='loss-save'){run(button,saveLoss);return true;}
+ if(action==='loss-void'){run(button,()=>voidLoss(id));return true;}
+ if(action==='loss-excel'){lossExcel();return true;}
  if(action==='manual-order'&&canManageOrder()){manualOrderModal(id);return true;}
  if(action==='manual-order-review'&&canManageOrder()){reviewManualOrder(id);return true;}
  if(action==='manual-order-back'&&manualRequest){manualOrderModal(manualRequest.data.parentId,manualRequest.data);return true;}
