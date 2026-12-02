@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {lossCost,lossTotal,profitWithLoss} from '../firebase-functions-bazaar/bazaar/event-losses.mjs';
+import {orderPaymentSummary} from '../firebase-functions-bazaar/bazaar/order-payments.mjs';
+import {pickupNext,pickupOrderView} from '../firebase-functions-bazaar/bazaar/pickup.mjs';
+test('loss is recorded at purchase cost and deducted only once from gross profit',()=>{
+ assert.equal(lossCost({boxPriceTtcCents:1300,packQty:12},3),325);
+ assert.equal(lossCost({boxPriceTtcCents:1300,packQty:0},3),null);
+ assert.equal(lossTotal([{amountCents:325},{amountCents:60,voidedAt:'past'}]),325);
+ assert.deepEqual(profitWithLoss({sales:10000,purchase:6000,loss:900,donation:100,other:0,expenses:500}),{soldCost:5100,gross:4900,net:3600});
+});
+test('HelloAsso settled card sale is a receivable, not a transfer received or customer debt',()=>{
+ const order={totalCents:1500,depositedCents:0,helloAssoCardPaidAt:'2026-12-01',helloAssoCardCents:1500};
+ const awaiting=orderPaymentSummary(order);
+ assert.equal(awaiting.cardReceivable,1500);assert.equal(awaiting.net,0);assert.equal(awaiting.additionalDue,0);assert.equal(awaiting.settled,true);
+ const received=orderPaymentSummary({...order,helloAssoPayoutAt:'2026-12-02',bankConfirmedAt:'2026-12-02',depositedCents:1500});
+ assert.equal(received.cardReceivable,0);assert.equal(received.net,1500);assert.equal(received.additionalDue,0);
+});
+test('pickup shortage selection cannot exceed quantity left after handover',()=>{
+ const order={id:'fixture',eventId:'bazaar-fixture',bankConfirmedAt:'2026-12-01',totalCents:1500,items:[{id:'p',qty:3,priceCents:500}]};
+ const input={revision:0,orderRevision:0,note:'',followupDate:'',items:[{id:'p',qty:2,shortageQty:2,confirmed:true}]};
+ const fail=(c,m)=>{throw Error(m)};
+ assert.throws(()=>pickupNext(order,null,input,'fixture','2026-12-01',fail));
+ const next=pickupNext(order,null,{...input,items:[{...input.items[0],shortageQty:1}]},'fixture','2026-12-01',fail);
+ assert.equal(pickupOrderView(order,next).remaining,1);
+});

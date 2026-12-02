@@ -1,7 +1,8 @@
 import {orderPaymentSummary} from './order-payments.mjs';
+import {partialRefundRequest,partialRefundRef} from './partial-refunds.mjs';
 
 export function pickupEligible(order){
-  return !!order?.bankConfirmedAt&&!order.canceledAt&&orderPaymentSummary(order).additionalDue===0;
+  return !!(order?.bankConfirmedAt||order?.helloAssoCardPaidAt)&&!order.canceledAt&&orderPaymentSummary(order).additionalDue===0;
 }
 export function pickupOrderView(order,record){
   const delivered=new Map((record?.items||[]).map(row=>[row.id,row.qty]));
@@ -31,7 +32,7 @@ export function pickupNext(order,old,input,actor,now,fail){
   const quantities=new Map();
   for(const row of input.items){
     const item=view.items.find(item=>item.id===row?.id);
-    if(!item||quantities.has(row.id)||!Number.isSafeInteger(row.qty)||row.qty<0||row.qty>item.ordered-item.delivered||row.qty>0&&row.confirmed!==true)fail('invalid-argument','실제 전달 수량과 상품별 확인을 다시 확인해 주세요.');
+    if(!item||quantities.has(row.id)||!Number.isSafeInteger(row.qty)||row.qty<0||row.qty>item.ordered-item.delivered||row.qty>0&&row.confirmed!==true||row.shortageQty!==undefined&&(!Number.isSafeInteger(row.shortageQty)||row.shortageQty<0||row.shortageQty>item.ordered-item.delivered-row.qty))fail('invalid-argument','실제 전달 수량과 상품별 확인을 다시 확인해 주세요.');
     quantities.set(row.id,row.qty);
   }
   if(view.items.some(item=>item.ordered>item.delivered&&!quantities.has(item.id)))fail('invalid-argument','남은 모든 상품 수량을 입력해 주세요.');
@@ -101,10 +102,39 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
       if(!order||order.eventId!==eventId||old&&old.eventId!==eventId)fail('not-found','해당 행사 주문을 찾을 수 없습니다.');
       return (op==='pickupCorrect'?pickupCorrection:pickupNext)(order,old,data.orders[index],actor,now(),fail);
     });
+    const shortagePatches=op==='pickupCommit'?updated.map((record,index)=>{
+      const order=snapshots[index].data(),missing=new Map(data.orders[index].items.filter(i=>i.shortageQty>0).map(i=>[i.id,i.shortageQty]));
+      if(!missing.size)return null;
+      if(!order.bankConfirmedAt)fail('failed-precondition','입금 확인 주문의 미수령만 등록할 수 있습니다.');
+      const reason='현장 제품 부족',revision=(order.revision||0)+1;
+      const removed=order.items.filter(i=>missing.has(i.id)).map(i=>({...i,qty:missing.get(i.id)}));
+      const items=order.items.map(i=>({...i,qty:i.qty-(missing.get(i.id)||0)})).filter(i=>i.qty>0);
+      const totalCents=order.totalCents-removed.reduce((n,i)=>n+i.qty*i.priceCents,0);
+      if(totalCents<0)fail('failed-precondition','기존 가격 정정과 미수령 금액을 확인해 주세요.');
+      const payment=orderPaymentSummary(order);
+      const request=partialRefundRequest(order,{revision,at:record.updatedAt,items,totalCents,removed,pickupShortage:true,reason});
+      if(!request)fail('failed-precondition','반환 가능 금액을 확인해 주세요.');
+      record.orderRevision=revision;
+      return {order,request,revision,items,totalCents,removed,reason,payment};
+    }):[];
+    if(shortagePatches.some(Boolean)){
+      const financial=(await tx.get(db.doc('bazaarEventFinancials/'+eventId))).data();
+      if(financial?.finalizedAt)fail('failed-precondition','결산 확정 후에는 운영진이 결산을 정정해야 합니다.');
+    }
     updated.forEach((record,index)=>{
+      const change=shortagePatches[index];
+      if(change){
+        const {order,request,revision,items,totalCents,removed,reason,payment}=change,ref=orders.doc(order.id);
+        tx.create(partialRefundRef(ref,request.id),request);
+        tx.create(ref.collection('corrections').doc(String(revision)),{revision,at:record.updatedAt,by:actor,reason,pickupRevision:record.revision,pickupShortage:true,shortageClassification:true,
+          before:{items:order.items,totalCents:order.totalCents},after:{items,totalCents}});
+        tx.update(ref,{items,totalCents,revision,modifiedAt:record.updatedAt,originalItems:order.originalItems||order.items,originalTotalCents:payment.original,depositedCents:payment.deposited,
+          refundedCents:payment.refunded,shortageItems:[...(order.shortageItems||[]),...removed.map(i=>({...i,reason,revision}))],partialRefundIds:[...(order.partialRefundIds||[]),request.id],
+          productHistoryIds:[...new Set([...(order.productHistoryIds||[]),...order.items.map(i=>i.id)])]});
+      }
       tx.set(refs[index],record);
       tx.create(refs[index].collection('revisions').doc(String(record.revision)),record);
     });
-    return {records:updated};
+    return {records:updated,shortageRequests:shortagePatches.filter(Boolean).length};
   });
 }
