@@ -173,3 +173,44 @@ test('pickup contacts group exact normalized numbers and email, and sort visible
  assert.match(app,/pickup-qty-pair/);assert.match(app,/data-pickup-group/);
  assert.match(app,/placeholder="—" data-pickup-qty/);
 });
+
+test('pickup displays and exports final quantities without historical-only lines; shortage and discrepancy remain visible',async()=>{
+ const app=await read('../src/lib/bazaar/admin/pickup.js');
+ const rows=[{id:'one',ref:'BZTEST0001',name:'Fixture',eligible:true,revision:1,orderRevision:2,status:'partial',remaining:1,received:3,shortage:2,note:'',followupDate:'',items:[
+  {id:'rice',titleKo:'쌀',titleFr:'Riz',original:1,ordered:3,requested:3,delivered:2,shortage:0},
+  {id:'roll',titleKo:'김말이',titleFr:'Rouleaux',original:2,ordered:0,requested:2,delivered:0,shortage:2},
+  {id:'canceled',titleKo:'취소된 상품',titleFr:'Article annulé',original:7,ordered:0,requested:0,delivered:0,shortage:0},
+  {id:'over',titleKo:'전달 확인 상품',titleFr:'Article à vérifier',original:1,ordered:0,requested:0,delivered:1,shortage:0}
+ ]}];
+ for(const fr of [false,true]){
+  const source=app.replace("import './pickup.css';",'').replace('export function mountPickup','function mountPickup');
+  const nodes={'#pickup-content':{innerHTML:''},'#pickup-list':{innerHTML:''},'#pickup-reason':{value:'Fixture correction'},'[data-pickup-note="one"]':{value:''},'[data-pickup-date="one"]':{value:''}};
+  for(const item of rows[0].items.filter(i=>i.requested>0||i.delivered>0)){
+   nodes['[data-pickup-qty="one"][data-item="'+item.id+'"]']={value:String(Math.min(item.ordered,item.delivered))};
+   nodes['[data-pickup-confirm="one"][data-item="'+item.id+'"]']={checked:true};
+  }
+  const handlers={},root={isConnected:true,innerHTML:'',classList:{toggle(){}},querySelector:k=>nodes[k]||null,addEventListener:(name,cb)=>handlers[name]=cb};
+  let excel,correction,dialog;
+  const XLSX={utils:{book_new:()=>({}),aoa_to_sheet:data=>data,book_append_sheet:(_b,s)=>{excel=s;}},writeFile(){}};
+  const request=async(op,data)=>{if(op==='pickupList')return {orders:rows};if(op==='pickupCorrect')correction=data;};
+  Function('document','setInterval','XLSX','confirm','root','options',source+';mountPickup(root,options)')({hidden:false},()=>0,XLSX,summary=>{dialog=summary;return true;},root,{request,eventId:'synthetic',fr});
+  await new Promise(resolve=>setImmediate(resolve));
+  const html=nodes['#pickup-content'].innerHTML;
+  const mainHeader=fr?'Commande finale':'최종 주문',historic=fr?'Article annulé':'취소된 상품';
+  assert.match(html,new RegExp(mainHeader));assert.doesNotMatch(html,/scope="col">(?:최초|Initial)</);
+  assert.ok(!html.includes(historic));
+  assert.ok(html.includes(fr?'Rouleaux':'김말이'));assert.ok(html.includes(fr?'Article à vérifier':'전달 확인 상품'));
+  const click=async(action,extra={})=>{await handlers.click({target:{closest:selector=>selector==='[data-pickup-action]'?{dataset:{pickupAction:action,...extra}}:null}});};
+  await click('tab',{pickupTab:'products'});
+  assert.ok(nodes['#pickup-content'].innerHTML.includes(mainHeader));assert.ok(!nodes['#pickup-content'].innerHTML.includes(historic));
+  await click('excel');
+  assert.equal(excel[0].length,10);assert.ok(excel.every(r=>r.length===10));assert.equal(excel.length,4);
+  assert.deepEqual(excel.slice(1).map(r=>r.slice(3,7)),[[3,2,0,1],[2,0,2,0],[0,1,0,0]]);
+  await click('tab',{pickupTab:'orders'});
+  await click('correct-one',{pickupId:'one'});
+  assert.ok(!nodes['#pickup-content'].innerHTML.includes(historic));
+  await click('correct-save');
+  assert.ok(!dialog.includes(historic));
+  assert.deepEqual(correction.orders[0].items,[{id:'rice',qty:2,confirmed:true},{id:'roll',qty:0,confirmed:true},{id:'canceled',qty:0,confirmed:true},{id:'over',qty:0,confirmed:true}]);
+ }
+});

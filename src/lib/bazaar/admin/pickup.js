@@ -9,11 +9,14 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
  const buyerNote=r=>r.buyerNote?'<div class="pickup-buyer-note"><strong>'+t('⚠ 고객 요청사항','⚠ Demande du client')+'</strong><p>'+e(r.buyerNote)+'</p></div>':'';
  const label=status=>({pending:t('미수령','À retirer'),partial:t('부분 수령','Partiel'),complete:t('전달 완료','Remis'),blocked:t('확인 필요','À vérifier')}[status]);
  const statuses=()=>rows.reduce((x,r)=>(x[r.status]++,x),{pending:0,partial:0,complete:0,blocked:0});
+ // Final confirmed order includes any non-delivery credits; keep actual delivery discrepancies visible.
+ const finalQty=i=>i.requested??i.ordered;
+ const pickupRelevant=i=>finalQty(i)>0||i.delivered>0;
  const productRows=()=>{
   const map=new Map();
-  for(const row of rows.filter(r=>r.eligible||r.resolved))for(const item of row.items){
-   const p=map.get(item.id)||{name:fr?item.titleFr:item.titleKo,original:0,ordered:0,received:0,shortage:0,remaining:0};
-   p.original+=item.original??item.ordered;p.ordered+=item.requested??item.ordered;p.shortage+=item.shortage||0;p.received+=item.delivered;p.remaining+=Math.max(0,item.ordered-item.delivered);map.set(item.id,p);
+  for(const row of rows.filter(r=>r.eligible||r.resolved))for(const item of row.items.filter(pickupRelevant)){
+   const p=map.get(item.id)||{name:fr?item.titleFr:item.titleKo,ordered:0,received:0,shortage:0,remaining:0};
+   p.ordered+=finalQty(item);p.shortage+=item.shortage||0;p.received+=item.delivered;p.remaining+=Math.max(0,item.ordered-item.delivered);map.set(item.id,p);
   }
   return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name));
  };
@@ -24,7 +27,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
  const canCorrect=r=>!guest&&r.eligible&&r.revision>0;
  const canShortage=r=>!guest&&r.eligible&&!r.discrepancy&&r.revision>0&&r.remaining>0;
  const itemName=i=>e(fr?i.titleFr:i.titleKo);
- const itemTable=r=>'<div class="pickup-quantity-table"><table><thead><tr>'+[t('상품','Produit'),t('최초','Initial'),t('주문','Commandé'),t('전달','Remis'),t('미수령 환불','Non remis à rembourser'),t('수령 대기','À retirer')].map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+r.items.map(i=>'<tr><th scope="row">'+itemName(i)+'</th><td>'+(i.original??i.ordered)+'</td><td>'+(i.requested??i.ordered)+'</td><td>'+i.delivered+'</td><td>'+((i.shortage||0)?'<strong class="shortage-qty">'+i.shortage+'</strong>':'0')+'</td><td><strong class="'+(i.ordered===i.delivered?'done':'')+'">'+Math.max(0,i.ordered-i.delivered)+'</strong></td></tr>').join('')+'</tbody></table></div>';
+ const itemTable=r=>'<div class="pickup-quantity-table"><table><thead><tr>'+[t('상품','Produit'),t('최종 주문','Commande finale'),t('전달','Remis'),t('미수령 환불','Non remis à rembourser'),t('수령 대기','À retirer')].map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+r.items.filter(pickupRelevant).map(i=>'<tr><th scope="row">'+itemName(i)+'</th><td>'+finalQty(i)+'</td><td>'+i.delivered+'</td><td>'+((i.shortage||0)?'<strong class="shortage-qty">'+i.shortage+'</strong>':'0')+'</td><td><strong class="'+(i.ordered===i.delivered?'done':'')+'">'+Math.max(0,i.ordered-i.delivered)+'</strong></td></tr>').join('')+'</tbody></table></div>';
  const contactKey=r=>sort.startsWith('phone')?phoneKey(r.phone):sort.startsWith('email')?emailKey(r.email):'';
  const matches=r=>([r.name,r.ref,r.phoneLast4,r.phone,r.email].join(' ').toLowerCase().includes(query.trim().toLowerCase())||(/^[+\d\s().-]+$/.test(query.trim())&&phoneKey(r.phone).includes(phoneKey(query))))&&(filter==='all'||(filter==='open'?['pending','partial'].includes(r.status):r.status===filter));
  const sortOptions=[['name-asc',t('이름 가나다순','Nom A–Z')],['name-desc',t('이름 역순','Nom Z–A')],['ref-asc',t('주문번호 오름차순','Référence croissante')],['ref-desc',t('주문번호 내림차순','Référence décroissante')],['qty-desc',t('남은 수량 많은 순','Quantité restante décroissante')],['qty-asc',t('남은 수량 적은 순','Quantité restante croissante')],['phone-asc',t('전화번호 오름차순 · 묶음','Téléphone croissant · groupé')],['phone-desc',t('전화번호 내림차순 · 묶음','Téléphone décroissant · groupé')],['email-asc',t('이메일 오름차순 · 묶음','E-mail A–Z · groupé')],['email-desc',t('이메일 내림차순 · 묶음','E-mail Z–A · groupé')]];
@@ -37,7 +40,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
  const displayDate=value=>value?new Date(value).toLocaleTimeString(fr?'fr-FR':'ko-KR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}):'—';
  function table(){
   const ps=productRows();
-  return '<div class="sheet"><table><thead><tr><th>'+t('상품명','Produit')+'</th><th>'+t('최초 주문','Initial')+'</th><th>'+t('주문','Commandé')+'</th><th>'+t('전달','Remis')+'</th><th>'+t('미수령 환불','Non remis à rembourser')+'</th><th>'+t('수령 대기','À retirer')+'</th></tr></thead><tbody>'+ps.map(p=>'<tr><td>'+e(p.name)+'</td><td>'+p.original+'</td><td>'+p.ordered+'</td><td>'+p.received+'</td><td>'+p.shortage+'</td><td><b>'+p.remaining+'</b></td></tr>').join('')+'</tbody></table></div>';
+  return '<div class="sheet"><table><thead><tr><th>'+t('상품명','Produit')+'</th><th>'+t('최종 주문','Commande finale')+'</th><th>'+t('전달','Remis')+'</th><th>'+t('미수령 환불','Non remis à rembourser')+'</th><th>'+t('수령 대기','À retirer')+'</th></tr></thead><tbody>'+ps.map(p=>'<tr><td>'+e(p.name)+'</td><td>'+p.ordered+'</td><td>'+p.received+'</td><td>'+p.shortage+'</td><td><b>'+p.remaining+'</b></td></tr>').join('')+'</tbody></table></div>';
  }
  function cards(){
   const list=orderedRows();
@@ -82,7 +85,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
  }
  function renderCorrection(c){
   const r=editor.rows[0];
-  c.innerHTML='<div class="pickup-edit-head"><h3>'+t('픽업 내역 수정 (누적 수량)','Corriger le retrait (quantité cumulée)')+'</h3>'+button('back',t('목록으로','Retour'))+'</div><p class="notice">'+t('기존 기록을 직접 덮어쓰지 않고 정정 이력을 추가합니다. 실제 전달한 총수량을 입력하세요.','Une nouvelle révision est ajoutée. Saisissez les quantités totales réellement remises.')+'</p><article class="pickup-card"><h3>'+e(r.name)+' · '+e(r.ref)+'</h3>'+itemTable(r)+r.items.map(i=>'<div class="pickup-line"><h4>'+itemName(i)+'</h4><div class="pickup-qty-pair"><div class="pickup-qty-cell"><span>'+t('기존 전달 수량','Quantité enregistrée')+'</span><strong class="pickup-qty-value">'+i.delivered+'</strong></div><label class="pickup-qty-cell"><span>'+t('수정할 총 전달 수량','Total réel corrigé')+'</span><input class="pickup-qty-input" inputmode="numeric" type="number" min="0" max="'+i.ordered+'" step="1" value="'+Math.min(i.delivered,i.ordered)+'" data-pickup-qty="'+e(r.id)+'" data-item="'+e(i.id)+'"></label></div><label class="pickup-confirm"><input type="checkbox" data-pickup-confirm="'+e(r.id)+'" data-item="'+e(i.id)+'">'+t('수량 확인','Confirmer la quantité')+'</label></div>').join('')+'<label>'+t('정정 사유 (필수)','Motif de correction (obligatoire)')+'<textarea id="pickup-reason" maxlength="500" required></textarea></label><label>'+t('운영진 픽업 비고','Note de l’équipe')+'<textarea data-pickup-note="'+e(r.id)+'" maxlength="500">'+e(r.note)+'</textarea></label><label>'+t('후속 수령일','Prochain retrait')+'<input type="date" data-pickup-date="'+e(r.id)+'" value="'+e(r.followupDate)+'"></label></article><div class="pickup-bottom">'+button('correct-save',t('정정 저장','Enregistrer la correction'),'primary')+'</div>';
+  c.innerHTML='<div class="pickup-edit-head"><h3>'+t('픽업 내역 수정 (누적 수량)','Corriger le retrait (quantité cumulée)')+'</h3>'+button('back',t('목록으로','Retour'))+'</div><p class="notice">'+t('기존 기록을 직접 덮어쓰지 않고 정정 이력을 추가합니다. 실제 전달한 총수량을 입력하세요.','Une nouvelle révision est ajoutée. Saisissez les quantités totales réellement remises.')+'</p><article class="pickup-card"><h3>'+e(r.name)+' · '+e(r.ref)+'</h3>'+itemTable(r)+r.items.filter(pickupRelevant).map(i=>'<div class="pickup-line"><h4>'+itemName(i)+'</h4><div class="pickup-qty-pair"><div class="pickup-qty-cell"><span>'+t('기존 전달 수량','Quantité enregistrée')+'</span><strong class="pickup-qty-value">'+i.delivered+'</strong></div><label class="pickup-qty-cell"><span>'+t('수정할 총 전달 수량','Total réel corrigé')+'</span><input class="pickup-qty-input" inputmode="numeric" type="number" min="0" max="'+i.ordered+'" step="1" value="'+Math.min(i.delivered,i.ordered)+'" data-pickup-qty="'+e(r.id)+'" data-item="'+e(i.id)+'"></label></div><label class="pickup-confirm"><input type="checkbox" data-pickup-confirm="'+e(r.id)+'" data-item="'+e(i.id)+'">'+t('수량 확인','Confirmer la quantité')+'</label></div>').join('')+'<label>'+t('정정 사유 (필수)','Motif de correction (obligatoire)')+'<textarea id="pickup-reason" maxlength="500" required></textarea></label><label>'+t('운영진 픽업 비고','Note de l’équipe')+'<textarea data-pickup-note="'+e(r.id)+'" maxlength="500">'+e(r.note)+'</textarea></label><label>'+t('후속 수령일','Prochain retrait')+'<input type="date" data-pickup-date="'+e(r.id)+'" value="'+e(r.followupDate)+'"></label></article><div class="pickup-bottom">'+button('correct-save',t('정정 저장','Enregistrer la correction'),'primary')+'</div>';
  }
  function renderShortage(c){
   const r=editor.rows[0];
@@ -92,6 +95,8 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
   const r=editor.rows[0],reason=root.querySelector('#pickup-reason').value.trim();
   if(!reason)throw new Error(t('정정 사유를 입력해 주세요.','Saisissez le motif.'));
   return {id:r.id,revision:r.revision,orderRevision:r.orderRevision,reason,note:root.querySelector('[data-pickup-note="'+r.id+'"]').value,followupDate:root.querySelector('[data-pickup-date="'+r.id+'"]').value,items:r.items.map(i=>{
+   // The server validates every historical line. Hidden fully canceled, never-delivered lines are fixed at zero.
+   if(!pickupRelevant(i))return {id:i.id,qty:0,confirmed:true};
    const input=root.querySelector('[data-pickup-qty="'+r.id+'"][data-item="'+i.id+'"]'),confirmed=root.querySelector('[data-pickup-confirm="'+r.id+'"][data-item="'+i.id+'"]').checked;
    const qty=Number(input.value);if(input.value===''||!Number.isSafeInteger(qty)||qty<0||qty>i.ordered||!confirmed)throw new Error(t('모든 상품의 실제 총수량을 확인해 주세요.','Confirmez chaque quantité totale réelle.'));
    return {id:i.id,qty,confirmed};
@@ -148,7 +153,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
      if(!reason)throw new Error(t('사유를 입력해 주세요.','Saisissez le motif.'));
      const removed=correct?[]:r.items.filter(i=>i.ordered>i.delivered).map(i=>{const el=root.querySelector('[data-shortage-item="'+i.id+'"]'),qty=Number(el.value);if(el.value===''||!Number.isSafeInteger(qty)||qty<0||qty>i.ordered-i.delivered)throw new Error(t('미수령 수량 범위에서 환불할 미수령 수량을 입력하세요.','Saisissez une quantité à rembourser dans la limite du reliquat.'));return {id:i.id,qty};}).filter(i=>i.qty>0);
      if(!correct&&!removed.length)throw new Error(t('환불할 미수령 상품 수량을 선택하세요.','Sélectionnez une quantité non remise à rembourser.'));
-     if(!confirm((correct?t('실제 누적 전달 수량을 정정할까요?','Corriger les quantités cumulées ?'):t('선택한 상품의 미수령 및 반환 필요액을 기록할까요?','Enregistrer les articles non remis et le remboursement dû ?'))+'\n'+r.ref+'\n'+(correct?input.items:removed).map(i=>itemName(r.items.find(row=>row.id===i.id))+' × '+i.qty).join('\n')))return;
+     if(!confirm((correct?t('실제 누적 전달 수량을 정정할까요?','Corriger les quantités cumulées ?'):t('선택한 상품의 미수령 및 반환 필요액을 기록할까요?','Enregistrer les articles non remis et le remboursement dû ?'))+'\n'+r.ref+'\n'+(correct?input.items.filter(i=>pickupRelevant(r.items.find(row=>row.id===i.id))):removed).map(i=>itemName(r.items.find(row=>row.id===i.id))+' × '+i.qty).join('\n')))return;
      b.disabled=true;working=true;
      if(correct){
       await request('pickupCorrect',{eventId,confirm:true,orders:[input]});
@@ -164,7 +169,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
    }
   if(action==='back'){editor=null;render();await refresh();}
   if(action==='review'){try{const input=readInput();const summary=input.map(r=>{const order=editor.rows.find(o=>o.id===r.id);return order.ref+' '+order.name+'\n'+r.items.map(i=>{const item=order.items.find(x=>x.id===i.id);return (fr?item.titleFr:item.titleKo)+' × '+i.qty;}).join('\n');}).join('\n\n');if(!confirm(t('최종 실제 전달 수량을 확인해 주세요.','Confirmez les quantités remises.')+'\n\n'+summary))return;b.disabled=true;working=true;await request('pickupCommit',{eventId,confirm:true,orders:input});editor=null;selected.clear();issue='';working=false;render();await refresh();}catch(err){showIssue(err.message);b.disabled=false;working=false;}}
-  if(action==='excel'&&!guest){const workbook=XLSX.utils.book_new();const sheet=XLSX.utils.aoa_to_sheet([[t('주문번호','Référence'),t('주문자','Nom'),t('상품','Produit'),t('최초 주문량','Initial'),t('주문량','Commandé'),t('전달량','Remis'),t('미수령 환불량','Non remis à rembourser'),t('수령 대기량','À retirer'),t('상태','Statut'),t('비고','Note'),t('후속일','Date de suivi')],...rows.flatMap(r=>r.items.map(i=>[r.ref,r.name,fr?i.titleFr:i.titleKo,i.original??i.ordered,i.requested??i.ordered,i.delivered,i.shortage||0,Math.max(0,i.ordered-i.delivered),label(r.status),r.note,r.followupDate]))]);XLSX.utils.book_append_sheet(workbook,sheet,'ASICC');XLSX.writeFile(workbook,'ASICC-pickup-status.xlsx');}
+  if(action==='excel'&&!guest){const workbook=XLSX.utils.book_new();const sheet=XLSX.utils.aoa_to_sheet([[t('주문번호','Référence'),t('주문자','Nom'),t('상품','Produit'),t('최종 주문량','Quantité finale commandée'),t('전달량','Remis'),t('미수령 환불량','Non remis à rembourser'),t('수령 대기량','À retirer'),t('상태','Statut'),t('비고','Note'),t('후속일','Date de suivi')],...rows.flatMap(r=>r.items.filter(pickupRelevant).map(i=>[r.ref,r.name,fr?i.titleFr:i.titleKo,finalQty(i),i.delivered,i.shortage||0,Math.max(0,i.ordered-i.delivered),label(r.status),r.note,r.followupDate]))]);XLSX.utils.book_append_sheet(workbook,sheet,'ASICC');XLSX.writeFile(workbook,'ASICC-pickup-status.xlsx');}
  });
  render();void refresh();timer=setInterval(()=>{if(!root.isConnected){clearInterval(timer);return;}void refresh();},5000);
 }
