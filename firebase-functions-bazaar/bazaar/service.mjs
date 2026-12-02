@@ -1030,8 +1030,12 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(op==='orderPayments'){
         const order=(await ref.get()).data();
         if(!order||order.eventId!==data.eventId)throw new HttpsError('not-found','해당 주문을 찾을 수 없습니다.');
-        const records=await ref.collection('payments').orderBy('at','desc').get();
-        return {payment:orderPaymentSummary(order),records:records.docs.map(doc=>doc.data())};
+        const [records,refundRecords]=await Promise.all([ref.collection('payments').orderBy('at','desc').get(),ref.collection('refunds').orderBy('createdAt','desc').get()]);
+        const payments=records.docs.map(doc=>doc.data());
+        const completedRefunds=refundRecords.docs.map(doc=>doc.data()).filter(r=>r.status==='completed'&&approvedRefund(r)&&!payments.some(p=>p.id===r.id)).map(r=>({
+          id:r.id,type:'refund',amountCents:r.amountCents,at:r.completedAt||r.createdAt,operator:r.operator||'',reason:r.reason||'',reference:r.reference||'',by:r.completedBy||r.createdBy||''
+        }));
+        return {payment:orderPaymentSummary(order),records:[...payments,...completedRefunds].sort((a,b)=>String(b.at||'').localeCompare(String(a.at||'')))};
       }
       const key=s(data.requestId),reason=s(data.reason).trim(),reference=s(data.reference).trim(),amount=data.amountCents,type=data.type;
       const details=type==='deposit'?depositDetails(data):null;
@@ -1057,7 +1061,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const record={...details,id:key,type,amountCents:amount,reason,reference,by:req.auth.uid,at:now()};
         const patch={originalTotalCents:current.original,depositedCents:current.deposited+(type==='deposit'?amount:0),
           refundedCents:current.refunded+(type==='refund'?amount:0)};
-        if(type==='refund'&&(await readReviewRequests(tx,ref,order)).some(({request,refund})=>openCandidate(request,refund)))
+        if(type==='refund')
           throw new HttpsError('failed-precondition','행사 환불 관리에서 먼저 처리 결정을 승인해 주세요.');
         tx.create(ledger,record);
         tx.update(ref,patch);

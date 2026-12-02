@@ -261,15 +261,27 @@ test('publishing, closing and changing the next event preserve historical produc
   await admin('correctOrder',{...change,revision:0,items:[{id:original.id,qty:1}]});
   const paymentFields={id:paidChange.id,eventId:second.id,reason:'Synthetic bank record'};
   const refund={...paymentFields,requestId:id(),type:'refund',amountCents:700};
-  assert.equal((await admin('recordOrderPayment',refund)).payment.refunded,700);
-  assert.equal((await admin('recordOrderPayment',refund)).payment.refunded,700);
+  await assert.rejects(admin('recordOrderPayment',refund),{code:'failed-precondition'});
+  const approveAndFinish=async amount=>{
+    const candidates=(await admin('eventPartialRefunds',{eventId:second.id,ids:[paidChange.id]})).requests;
+    const candidate=candidates.find(row=>row.canReview&&row.availableCents===amount);
+    assert.ok(candidate);
+    await admin('resolveRefundRequest',{...paymentFields,requestId:candidate.id,orderRevision:candidate.orderRevision,reviewRevision:candidate.reviewRevision,
+      amountCents:amount,action:'approve',disposition:'refund',method:'cash',operator:'Fixture operator',confirm:true});
+    const ledger=(await admin('eventRefunds',{eventId:second.id,ids:[paidChange.id]})).refunds;
+    const pending=ledger.find(row=>row.status==='pending');
+    const finish={...paymentFields,requestId:pending.id,completedAt:future(-1000),operator:'Fixture operator',confirm:true};
+    const finalized=await admin('finishRefund',finish);
+    assert.equal((await admin('finishRefund',finish)).payment.refunded,finalized.payment.refunded);
+    return finalized.payment;
+  };
+  assert.equal((await approveAndFinish(700)).refunded,700);
   await admin('correctOrder',{...change,revision:1,items:[{id:original.id,qty:2}]});
   const deposit={...paymentFields,requestId:id(),type:'deposit',amountCents:700};
   assert.equal((await admin('recordOrderPayment',deposit)).payment.additionalDue,0);
   await admin('cancelOrder',change);
   await admin('cancelOrder',change);
-  const finalRefund={...paymentFields,requestId:id(),type:'refund',amountCents:1400};
-  assert.equal((await admin('recordOrderPayment',finalRefund)).payment.state,'refunded');
+  assert.equal((await approveAndFinish(1400)).state,'refunded');
   const recorded=(await admin('orderPayments',paymentFields)).records;
   assert.equal(recorded.filter(row=>!row.initial).length,3);
   assert.equal(recorded.find(row=>row.initial).amountCents,paidChange.totalCents);
