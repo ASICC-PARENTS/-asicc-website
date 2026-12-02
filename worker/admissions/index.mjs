@@ -89,7 +89,7 @@ export default {
 async function sendConfirmation(registration,env){
   const ko=registration.lang==='ko';
   const subject=ko?'ASICC 온라인 입학설명회 참가 신청 접수':'ASICC – inscription à la réunion d’information';
-  const textContent=ko?'안녕하세요. 12월 4일(금) 저녁 8시 온라인 입학설명회 참가 신청이 접수되었습니다. 접속 방법은 추후 이메일로 안내해 드리겠습니다. 문의: contact@asicc-parents.fr':'Bonjour, votre inscription à la réunion d’information en ligne du vendredi 4 décembre 2026 à 20 h est enregistrée. Les modalités de connexion vous seront communiquées par e-mail. Contact : contact@asicc-parents.fr';
+  const textContent=ko?'안녕하세요. 12월 4일(금) 저녁 8시 유치원·초등학교·중학교 한국어 국제섹션 온라인 입학설명회 참가 신청이 접수되었습니다. 접속 방법은 추후 이메일로 안내해 드리겠습니다. 문의: contact@asicc-parents.fr':'Bonjour, votre inscription à la réunion d’information en ligne du vendredi 4 décembre 2026 à 20 h sur la section internationale coréenne (maternelle, élémentaire et collège) est enregistrée. Les modalités de connexion vous seront communiquées par e-mail. Contact : contact@asicc-parents.fr';
   await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'Content-Type':'application/json','api-key':env.BREVO_API_KEY},body:JSON.stringify({sender:{name:'ASICC',email:'contact@asicc-parents.fr'},to:[{email:registration.email}],subject,textContent})});
 }
 // SQLite-backed isolated objects. Admission records remain under SESSION;

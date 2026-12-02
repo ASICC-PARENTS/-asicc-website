@@ -55,7 +55,7 @@ function addChild(){
   const id=++sequence;
   const row=document.createElement('fieldset');row.className='session-child';
   row.innerHTML=`<legend></legend><div class="child-header"><strong>${text('2027년 9월 입학 희망 학교 *','École souhaitée en septembre 2027 *')}</strong><button class="btn btn-ghost child-remove" type="button">${text('삭제','Retirer')}</button></div>
-      <div class="child-options"><label><input type="radio" name="school-${id}" value="mat" required>${text('유치원','Maternelle')}</label><label><input type="radio" name="school-${id}" value="elem" required>${text('초등학교','Élémentaire')}</label></div>
+      <div class="child-options"><label><input type="radio" name="school-${id}" value="mat" required>${text('유치원','Maternelle')}</label><label><input type="radio" name="school-${id}" value="elem" required>${text('초등학교','Élémentaire')}</label><label><input type="radio" name="school-${id}" value="college" required>${text('중학교','Collège')}</label></div>
       <label class="field">${text('입학 희망 학년 *','Classe souhaitée *')}<select class="child-grade" required disabled><option value="">${text('먼저 학교 선택','Sélectionner d’abord l’école')}</option></select></label>`;
   const select=row.querySelector<HTMLSelectElement>('select')!;
   row.addEventListener('change',e=>{

@@ -2,11 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateRegistration,InputError,CITIES} from './validation.mjs';
 import worker,{authorizedAdmin,Registrations} from './index.mjs';
-const valid={name:'Test Adult',email:'TEST@example.invalid',city:'Courbevoie',interest:'next_year',children:[{school:'mat',grade:'PS'},{school:'elem',grade:'CP'}],lang:'ko',consent:true};
+const valid={name:'Test Adult',email:'TEST@example.invalid',city:'Courbevoie',interest:'next_year',children:[{school:'mat',grade:'PS'},{school:'elem',grade:'CP'},{school:'college',grade:'6e'}],lang:'ko',consent:true};
 test('next-year applications support multiple children, valid levels and email normalization',()=>{
   assert.deepEqual(validateRegistration(valid).children,valid.children);
   assert.equal(validateRegistration(valid).email,'test@example.invalid');
   assert.ok(CITIES.includes('Nanterre'));
+});
+test('middle school accepts all four grades in both languages and rejects mismatched grades',()=>{
+  for(const lang of ['ko','fr']){
+    for(const grade of ['6e','5e','4e','3e']){
+      const children=[{school:'college',grade}];
+      assert.deepEqual(validateRegistration({...valid,lang,children}).children,children);
+    }
+    for(const child of [{school:'college',grade:'CM2'},{school:'elem',grade:'6e'},{school:'college',grade:'2de'}]){
+      assert.throws(()=>validateRegistration({...valid,lang,children:[child]}),InputError);
+    }
+  }
 });
 test('future and general interest need no child information; other city required',()=>{
   for(const interest of ['future','general']){
@@ -45,7 +56,7 @@ test('public API stores each normalized email once, never exposes records to una
   assert.equal(first.status,200);assert.deepEqual(await first.json(),{ok:true});assert.deepEqual(await duplicate.json(),{ok:true});
   const saved=await obj.fetch(new Request('https://internal/list',{method:'POST'}));
   const rows=(await saved.json()).registrations;
-  assert.equal(rows.length,1);assert.equal(rows[0].name,valid.name);
+  assert.equal(rows.length,1);assert.equal(rows[0].name,valid.name);assert.deepEqual(rows[0].children,valid.children);
   const denied=await worker.fetch(makeRequest('/api/admin/list',{}),serviceEnv,ctx);
   assert.equal(denied.status,403);
   assert.equal((await worker.fetch(makeRequest('/api/register',valid,{Origin:'https://elsewhere.example','Content-Type':'application/json'}),serviceEnv,ctx)).status,403);

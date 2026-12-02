@@ -2,7 +2,7 @@
 title: "Rentrée 2027–2028 : réunion d’information en ligne sur la section internationale coréenne"
 date: 2026-11-27
 category: event
-summary: "Réunion en ligne le vendredi 4 décembre à 20 h · Candidatures en maternelle et en élémentaire jusqu’au vendredi 18 décembre"
+summary: "Réunion en ligne le vendredi 4 décembre à 20 h · Admissions en maternelle, en élémentaire et au collège"
 draft: false
 pinned: true
 pinUntil: "2026-12-04 20:00"
@@ -14,7 +14,7 @@ L’ASICC, association des parents d’élèves de la section internationale cor
 
 Les candidatures pour la **rentrée 2027–2028 en maternelle et en élémentaire** sont actuellement ouvertes. La date limite de dépôt des candidatures est fixée au **vendredi 18 décembre 2026**.
 
-Cette réunion a pour objectif de présenter le fonctionnement et les enseignements de la section internationale coréenne, et d’accompagner les parents qui envisagent d’y inscrire leur enfant.
+Cette réunion a pour objectif de présenter le fonctionnement, les enseignements et les modalités d’admission de la section internationale coréenne **en maternelle, en élémentaire et au collège**, et d’accompagner les parents qui envisagent d’y inscrire leur enfant.
 
 ## Date et modalités
 
@@ -24,7 +24,7 @@ Cette réunion a pour objectif de présenter le fonctionnement et les enseigneme
 ## Programme
 
 - Mot d’accueil de la direction de l’Institut coréen de l’éducation en France
-- Présentation de la section internationale coréenne et de ses enseignements
+- Présentation des enseignements et des admissions en section internationale coréenne : maternelle, élémentaire et collège
 - Présentation de l’association des parents d’élèves (ASICC)
 - Temps d’échange et questions-réponses
 

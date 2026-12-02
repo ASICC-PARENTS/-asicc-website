@@ -21,19 +21,20 @@ const interestLabel=(value:string)=>({
   general:text('국제섹션 일반 관심','Découverte de la section')
 }[value]||value);
 const date=(v:string)=>new Intl.DateTimeFormat(ko?'ko-KR':'fr-FR',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Paris'}).format(new Date(v));
-const school=(c:{school:string,grade:string})=>(c.school==='mat'?text('유치원','Maternelle'):text('초등학교','Élémentaire'))+' '+c.grade;
+const school=(c:{school:string,grade:string})=>(({mat:text('유치원','Maternelle'),elem:text('초등학교','Élémentaire'),college:text('중학교','Collège')} as Record<string,string>)[c.school]||c.school)+' '+c.grade;
 const excelSafe=(v:unknown)=>{const s=String(v??'');return /^[=+\-@\t\r]/.test(s)?"'"+s:s;};
 function summaries(){
   const stats=document.querySelector<HTMLElement>('#session-stats')!;stats.replaceChildren();
   const count=(key:string)=>rows.filter(r=>r.interest===key).length;
   const allChildren=rows.flatMap(r=>r.children||[]);
-  const entries:[[string,number],[string,number],[string,number],[string,number],[string,number],[string,number]]=[
+  const entries:[string,number][]=[
     [text('전체 신청자','Inscrits'),rows.length],
     [text('2027 입학 희망','Rentrée 2027'),count('next_year')],
     [text('향후 입학 관심','Admission ultérieure'),count('future')],
     [text('일반 관심','Découverte'),count('general')],
     [text('유치원 희망 자녀','Enfants · maternelle'),allChildren.filter(c=>c.school==='mat').length],
-    [text('초등학교 희망 자녀','Enfants · élémentaire'),allChildren.filter(c=>c.school==='elem').length]
+    [text('초등학교 희망 자녀','Enfants · élémentaire'),allChildren.filter(c=>c.school==='elem').length],
+    [text('중학교 희망 자녀','Enfants · collège'),allChildren.filter(c=>c.school==='college').length]
   ];
   for(const [label,value] of entries){const box=document.createElement('div');box.className='session-stat';const span=document.createElement('span');span.textContent=label;const b=document.createElement('b');b.textContent=String(value);box.append(span,b);stats.append(box);}
   function renderSummary(id:string,items:[string,number][]){

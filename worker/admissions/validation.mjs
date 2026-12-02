@@ -1,6 +1,7 @@
 export const SCHOOL_GRADES = Object.freeze({
   mat: ['PS','MS','GS'],
   elem: ['CP','CE1','CE2','CM1','CM2'],
+  college: ['6e','5e','4e','3e'],
 });
 export const CITIES = ['Courbevoie','Asnières-sur-Seine','La Garenne-Colombes','Colombes','Puteaux','Gennevilliers','Bois-Colombes','Nanterre','Paris'];
 export const SESSION = '2026-12-04-online';
