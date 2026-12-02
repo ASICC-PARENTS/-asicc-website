@@ -606,11 +606,11 @@ function exportOrderList(){
  const canceled=order=>(order.canceledItems||[]).map(item=>name(item)+' × '+item.qty).join(' ; ');
  orderWorkbook('ASICC-orders',[t('주문번호','Référence'),t('주문자','Nom'),t('상품 주문내역','Articles commandés'),t('취소 상품내역','Articles annulés'),t('미수령 환불 상품','Articles non remis à rembourser'),t('최초 수량','Quantité initiale'),t('유효 수량','Quantité active'),
   t('취소 수량','Quantité annulée'),t('미수령 환불 수량','Non remis à rembourser'),t('최초 주문금액','Montant initial'),t('현재 주문금액','Montant actuel'),t('실제 입금','Encaissement'),
-  t('환불 대기','Remboursement dû'),t('환불 완료','Remboursé'),t('실제 순입금','Solde net'),t('추가 입금','Complément dû'),t('결제 상태','État de paiement')],
+  t('환불 대기','Remboursement dû'),t('환불 완료','Remboursé'),t('실제 순입금','Solde net'),t('추가 입금','Complément dû'),t('결제 상태','État de paiement'),t('기부 처리 EUR','Don consenti EUR'),t('대체 상품 처리 EUR','Remplacement EUR'),t('기타 내부처리 EUR','Autre règlement interne EUR')],
   filteredOrders().map(order=>{const p=order.payment;return [order.ref,order.name,active(order),canceled(order),(order.shortageItems||[]).map(item=>name(item)+' × '+item.qty).join(' ; '),quantity(order.originalItems),
    order.status==='canceled'?0:order.items.reduce((n,row)=>n+row[1],0),quantity(order.canceledItems),quantity(order.shortageItems),...[
     p?.original,p?.due,p?.deposited,p?.reservedRefund,p?.refunded,p?.net,order.bankConfirmedAt?p?.additionalDue:0,
-   ].map(n=>(n||0)/100),p?.state||order.status];}),{2:80,3:65});
+   ].map(n=>(n||0)/100),p?.state||order.status,...[p?.donation,p?.replacement,p?.otherResolution].map(n=>(n||0)/100)];}),{2:80,3:65});
 }
 
 const orderColumns=['ref','name','date','deadline','phone','email','items','amount','refund','reported','paid','note','status','manage'];
@@ -637,7 +637,7 @@ function transferControl(order){
 }
 function refundAmountNotes(order){
  const p=order.payment;if(!p)return '';
- return (p.reservedRefund?'<br><small>'+language('대기','En attente')+' '+money(p.reservedRefund/100)+'</small>':'')+
+ return (p.internalResolved?'<br><small>'+language('내부처리','Règlement interne')+' '+money(p.internalResolved/100)+'</small>':'')+(p.reservedRefund?'<br><small>'+language('대기','En attente')+' '+money(p.reservedRefund/100)+'</small>':'')+
   (p.refundDue>p.reservedRefund?'<br><small>'+language(p.overpayment?'초과 입금':'반환 필요',p.overpayment?'Trop-perçu':'À rembourser')+' '+money((p.refundDue-p.reservedRefund)/100)+'</small>':'');
 }
 function orderLines(order){
@@ -659,7 +659,7 @@ function orderModal(id){
   [t('최초 주문금액','Montant initial'),payment.original],[t('현재 유효 주문금액','Montant actuel'),payment.due],
   [t('실제 입금액','Montant encaissé'),payment.deposited],[t('환불 대기액','Remboursement en attente'),payment.reservedRefund],
   [t('미등록 반환 필요액','Remboursement à enregistrer'),Math.max(0,payment.refundDue-payment.reservedRefund)],
-  [t('실제 환불 완료액','Montant remboursé'),payment.refunded],[t('실제 순입금액','Montant net reçu'),payment.net],
+  [t('실제 환불 완료액','Montant remboursé'),payment.refunded],[t('기부 처리','Don consenti'),payment.donation||0],[t('대체 상품 처리','Remplacement'),payment.replacement||0],[t('기타 내부처리','Autre règlement interne'),payment.otherResolution||0],[t('실제 순입금액','Montant net reçu'),payment.net],
   [t('추가 입금 필요액','Complément à verser'),order.bankConfirmedAt?payment.additionalDue:0],
  ]:[];
  const rows=amounts.map(([label,value])=>'<div class="modal-row"><span>'+label+'</span><b>'+money(value/100)+'</b></div>').join('');
@@ -788,6 +788,7 @@ async function refundModal(id){
    '<button class="btn primary" data-action="refund-select">'+t('주문서 불러오기','Ouvrir la commande')+'</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
   return;
  }
+ if(order.payment?.refundDue>order.payment?.reservedRefund||order.hasPartialRefundRequests){const candidates=await partialRefundRequests([id]);if(candidates.some(row=>row.canReview&&row.availableCents>0)){await refundTable(id);return;}}
  const {refunds}=await request('orderRefunds',{id,eventId:selectedEvent().id});
  const currency=value=>money(value/100);
  const history=refunds.map(row=>'<div class="modal-row"><div><b>'+esc(row.id.slice(0,8))+' · '+esc(refundKinds().find(([kind])=>kind===row.kind)?.[1]||row.kind)+
@@ -880,7 +881,9 @@ function completeRefundForm(id,key){
 const refundStatus=state=>({
  pending:language('환불 대기','En attente'),completed:language('환불 완료','Remboursé'),void:language('등록 취소','Annulé'),
 })[state]||state;
-const partialStatus=state=>({awaitingAccount:language('RIB 미등록','RIB manquant'),awaitingPayment:language('입금 확인 대기','Virement à vérifier'),awaitingBalance:language('차액 확인 대기','Solde à vérifier'),pending:language('환불 대기','En attente'),completed:language('환불 완료','Remboursé'),void:language('등록 취소','Annulé'),review:language('검토 필요','À vérifier')})[state]||state;
+const partialStatus=state=>({awaitingAccount:language('RIB 미등록','RIB manquant'),awaitingPayment:language('입금 확인 대기','Virement à vérifier'),awaitingBalance:language('승인 대기','À approuver'),pending:language('환불 승인 · 대기','Approuvé · en attente'),completed:language('환불 완료','Remboursé'),void:language('등록 취소','Annulé'),review:language('검토 필요','À vérifier'),internal:language('내부처리 승인 완료','Traitement interne validé')})[state]||state;
+const dispositions=()=>[['refund',language('실제 환불','Remboursement effectif')],['donation',language('고객 동의 기부','Don consenti')],['replacement',language('재고 상품 대체','Remplacement par un article en stock')],['other',language('기타 합의 내부처리','Autre règlement convenu')]];
+const dispositionName=value=>dispositions().find(([key])=>key===value)?.[1]||'—';
 async function partialRefundRequests(ids){
  const rows=[];
  for(let start=0;start<ids.length;start+=12){
@@ -891,42 +894,111 @@ async function partialRefundRequests(ids){
 }
 function partialRefundRequestTable(rows){
  const t=language;
- if(!rows.length)return '<p class="muted small">'+t('RIB 환불 요청이 없습니다.','Aucune demande de RIB.')+'</p>';
- return '<div class="sheet"><table><thead><tr>'+[t('주문번호','Commande'),t('환불 대상 상품','Articles concernés'),t('예상 / 확정 환불액','Montant estimé / confirmé'),t('RIB','RIB'),t('상태','État'),t('관리','Gestion')].map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+
- rows.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(r.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', '))+(r.pickupShortage?' · '+t('미수령','Non remis'):'')+'</td><td>'+money((r.amountCents??r.estimatedCents)/100)+'</td><td>'+esc(r.accountRegistered?t('접수 완료 · 끝 ','Reçu · fin ')+r.ibanLast4:t('미등록','Manquant'))+'</td><td>'+esc(partialStatus(r.status))+'</td><td>'+
- (['pending','completed','void'].includes(r.status)?'<button class="linkbtn" data-action="refund-detail" data-id="'+esc(r.orderId)+'" data-refund="'+esc(r.id)+'">'+t('환불 상세','Détails')+'</button>':'—')+'</td></tr>').join('')+'</tbody></table></div>';
+ if(!rows.length)return '<p class="notice">'+t('처리 결정을 기다리는 요청이 없습니다.','Aucune demande à examiner.')+'</p>';
+ return '<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호 / 주문자','Commande / client'),t('대상 상품 및 사유','Articles et motif'),t('처리 가능액','Montant disponible'),t('처리 상태','État du traitement')].map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+
+ rows.map(r=>'<tr><td><button class="linkbtn refund-select-order" data-review-order="'+esc(r.orderId)+'" data-review-request="'+esc(r.id)+'">'+esc(r.orderRef)+'</button><br><span>'+esc(r.name)+'</span></td><td>'+esc(r.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', ')||t('반환 차액','Solde à restituer'))+(r.pickupShortage?' · '+t('미수령','Non remis'):'')+(r.reason?'<br><small>'+esc(r.reason)+'</small>':'')+'</td><td><b>'+money((r.availableCents??0)/100)+'</b></td><td>'+esc(r.resolution?.status==='draft'?t('처리안 저장','Projet enregistré')+' · '+dispositionName(r.resolution.disposition):partialStatus(r.status))+'<br><small>'+esc(r.accountRegistered?t('RIB 접수 완료','RIB reçu'):t('RIB 미등록','RIB manquant'))+'</small>'+(r.legacyReservation?'<br><small>'+t('기존 자동등록 · 승인 필요','Ancienne réservation automatique · à approuver')+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div>';
 }
-async function openPartialRefundRequests(id){
- const rows=await partialRefundRequests([id]);
- modal(language('RIB 환불 요청','Demandes RIB'),store.orders.find(o=>o.id===id)?.ref||'',partialRefundRequestTable(rows));
+async function openPartialRefundRequests(id){await refundTable(id);}
+function reviewEditor(row){
+ const t=language,d=row.resolution||{},value=(key,fallback='')=>esc(d[key]??fallback);
+ const textField=(id,label,content='',max=500)=>'<label class="field">'+label+'<input id="'+id+'" maxlength="'+max+'" value="'+content+'"></label>';
+ const disposition=d.disposition||'refund';
+ const options=list=>list.map(([key,label])=>'<option value="'+key+'" '+(key===disposition?'selected':'')+'>'+label+'</option>').join('');
+ return '<section class="refund-review panel pad"><h3>'+t('처리 결정 작성','Décision de traitement')+' · '+esc(row.orderRef)+' · '+esc(row.name)+'</h3>'+
+ '<p>'+t('실제 반환 가능 금액','Montant réellement disponible')+' <strong>'+money((row.availableCents||0)/100)+'</strong> · '+esc(row.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', '))+'</p>'+
+ (!row.canReview||row.availableCents<=0?'<p class="notice warning">'+t('입금 확인 전이거나 현재 반환 가능 잔액이 없습니다. 결제 내역을 확인하세요.','Virement non confirmé ou aucun solde disponible. Vérifiez les paiements.')+'</p></section>':
+ '<div class="form-grid"><label class="field wide">'+t('처리 방식','Type de traitement')+'<select id="review-disposition">'+options(dispositions())+'</select></label>'+
+ textField('review-operator',t('담당자 (필수)','Responsable (obligatoire)'),value('operator',bazaarAuth.currentUser?.displayName||''),120)+
+ textField('review-reason',t('처리 사유 (필수)','Motif (obligatoire)'),value('reason',row.reason||''))+
+ '<div class="field wide" id="review-refund-fields"><label class="field">'+t('실제 환불 방식','Mode de remboursement')+'<select id="review-method">'+[['bank',t('계좌이체','Virement')],['cash',t('현금','Espèces')],['other',t('기타','Autre')]].map(([key,label])=>'<option value="'+key+'" '+((d.method||'bank')===key?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+ '<div id="review-account"><p>'+esc(row.accountRegistered?t('고객 RIB 등록 완료 · 끝 4자리 ','RIB reçu · 4 derniers caractères ')+row.ibanLast4:t('고객 RIB 미등록. 은행 환불은 확인된 계좌정보가 필요합니다.','RIB manquant. Des coordonnées vérifiées sont nécessaires.'))+'</p>'+
+ (row.accountRegistered?'':'<p class="muted small">'+t('고객에게 받은 확인된 계좌정보가 있다면 승인 시 입력할 수 있습니다.','Saisissez les coordonnées vérifiées si elles ont été fournies par le client.')+'</p>')+
+ '<details '+(row.accountRegistered?'':'open')+'><summary>'+t('확인된 RIB 직접 입력 / 변경','Saisir / modifier les coordonnées vérifiées')+'</summary>'+
+ textField('review-beneficiary',t('예금주','Titulaire'),'',120)+textField('review-iban','IBAN','',45)+textField('review-bic','BIC ('+t('선택','facultatif')+')','',11)+'</details></div></div>'+
+ '<div class="field wide" id="review-internal-fields"><p class="notice warning">'+t('고객의 동의 없이 환불 권리를 소멸시키지 않습니다. 실제 내부처리 완료 후에만 승인하세요.','Ne renoncez pas au remboursement sans le consentement du client. Validez uniquement après exécution du règlement interne.')+'</p>'+
+ '<label><input id="review-consent" type="checkbox" '+(d.consent?'checked':'')+'> '+t('고객이 해당 처리와 금액에 명시적으로 동의했음을 확인','Consentement explicite du client à ce traitement et à ce montant')+'</label>'+
+ '<label><input id="review-fulfilled" type="checkbox" '+(d.fulfilled?'checked':'')+'> '+t('실제 내부처리가 완료됨 (대체품은 전달 및 실재고 확인 완료)','Traitement interne effectué (articles de remplacement remis et stock vérifié)')+'</label>'+
+ '<label id="review-replacement-field" class="field">'+t('대체 상품명 · 수량 · 합의 금액 (필수)','Articles de remplacement, quantités et valeur convenue (obligatoire)')+'<textarea id="review-replacement" maxlength="500">'+value('replacement')+'</textarea></label></div>'+
+ '<label class="field wide">'+t('내부 비고 / 고객 동의 및 처리 증빙 (내부처리 시 필수)','Note / preuve du consentement et du traitement (obligatoire pour le règlement interne)')+'<textarea id="review-evidence" maxlength="500">'+value('evidence')+'</textarea></label></div>'+
+ '<p class="muted small">'+t('승인 전까지 장부에 등록되지 않습니다. 승인 자체는 고객 이메일 발송 또는 은행 송금을 실행하지 않습니다. 대체 상품은 실재고를 별도로 관리합니다.','Aucune écriture avant approbation. La validation ne déclenche ni e-mail ni virement bancaire. Le stock physique des articles de remplacement est géré séparément.')+'</p>'+
+ '<div class="actions"><button type="button" class="btn neutral" id="review-draft">'+t('처리안 저장','Enregistrer le projet')+'</button><button type="button" class="btn primary" id="review-approve">'+t('최종 처리 승인','Valider le traitement')+'</button></div></section>');
 }
-async function refundTable(){
+async function refundTable(selectedId,selectedKey){
  const t=language,eventId=selectedEvent().id;
  const ids=store.orders.filter(order=>order.hasRefundRecords).map(order=>order.id);
  const records=[];
- const ribRows=await partialRefundRequests(store.orders.filter(o=>o.hasPartialRefundRequests).map(o=>o.id));
+ const ribRows=await partialRefundRequests(store.orders.filter(o=>o.hasPartialRefundRequests||o.payment?.refundDue>o.payment?.reservedRefund).map(o=>o.id));
+ const candidates=ribRows.filter(r=>r.canReview||!r.bankConfirmed&&r.status==='awaitingPayment'||!r.bankConfirmed&&r.status==='awaitingAccount');
+ const internal=ribRows.filter(r=>r.resolution?.status==='approved'&&r.resolution.disposition!=='refund');
  for(let start=0;start<ids.length;start+=12){
   const page=await request('eventRefunds',{eventId,ids:ids.slice(start,start+12)});
   records.push(...page.refunds);
  }
  const fields=[
   [t('환불번호','Réf. remboursement'),r=>r.id],[t('주문번호','Commande'),r=>r.orderRef],[t('주문자','Client'),r=>r.name],
-  [t('환불 유형','Type'),r=>refundKinds().find(([kind])=>kind===r.kind)?.[1]||r.kind],
+  [t('환불 유형','Type'),r=>r.pickupShortage?t('미수령 환불','Articles non remis'):refundKinds().find(([kind])=>kind===r.kind)?.[1]||r.kind],
   [t('대상 상품','Produits'),r=>r.items.map(item=>(fr?item.titleFr:item.titleKo)+' × '+item.qty).join(', ')],
   [t('환불액 (€)','Montant (€)'),r=>r.amountCents/100],[t('방식','Mode'),r=>r.method],
-  [t('담당자','Responsable'),r=>r.operator],[t('등록일시','Création'),r=>r.createdAt],
+  [t('담당자','Responsable'),r=>r.operator],[t('승인일시','Approbation'),r=>r.approvedAt||r.createdAt],
   [t('완료일시','Exécution'),r=>r.completedAt||''],[t('상태','État'),r=>refundStatus(r.status)],
  ];
  const filters='<div class="actions"><input type="search" id="refund-filter" placeholder="'+t('주문번호, 주문자, 담당자','Commande, client, responsable')+
-  '"><select id="refund-status"><option value="">'+t('모든 상태','Tous les états')+'</option>'+['pending','completed','void'].map(value=>
+  '"><select id="refund-status"><option value="">'+t('유효 승인 내역','Approbations valides')+'</option>'+['pending','completed','void'].map(value=>
    '<option value="'+value+'">'+refundStatus(value)+'</option>').join('')+'</select><input type="date" id="refund-date" aria-label="'+t('등록일','Date de création')+'"></div>';
- modal(t('행사 환불 관리','Remboursements du bazar'),selectedEvent().name,'<h3>'+t('환불 RIB 접수 현황','Demandes RIB pour remboursements')+'</h3>'+partialRefundRequestTable(ribRows)+'<h3 style="margin-top:24px">'+t('환불 장부','Registre des remboursements')+'</h3>'+filters+'<div class="sheet" id="refund-sheet"></div>',
-  '<button class="btn primary" id="refund-export">Excel</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
+ const internals=internal.length?'<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호','Commande'),t('처리 방식','Traitement'),t('금액','Montant'),t('담당자 · 증빙','Responsable · preuve'),t('관리','Gestion')].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+internal.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(dispositionName(r.resolution.disposition))+(r.resolution.replacement?'<br>'+esc(r.resolution.replacement):'')+'</td><td>'+money(r.resolution.amountCents/100)+'</td><td>'+esc(r.resolution.operator+' · '+dateLabel(r.resolution.at))+'<br>'+esc(r.resolution.reason)+'<br>'+esc(r.resolution.evidence)+'</td><td><button class="linkbtn" data-review-reopen="'+esc(r.id)+'" data-review-order="'+esc(r.orderId)+'">'+t('정정 / 재검토','Corriger / réexaminer')+'</button></td></tr>').join('')+'</tbody></table></div>':'<p class="notice">'+t('승인된 내부처리 내역이 없습니다.','Aucun traitement interne validé.')+'</p>';
+ modal(t('행사 환불 관리','Remboursements du bazar'),selectedEvent().name,
+  '<h3>'+t('처리 결정 대기 · '+candidates.length+'건','Décisions en attente · '+candidates.length)+'</h3><p class="muted small">'+t('주문번호를 눌러 환불 또는 내부처리 방식을 작성하세요. RIB 접수만으로 승인되지 않습니다.','Sélectionnez une commande pour décider du remboursement ou du traitement interne. Le RIB ne vaut pas approbation.')+'</p><div id="refund-candidates">'+partialRefundRequestTable(candidates)+'</div><div id="refund-review-editor"></div>'+
+  '<h3 style="margin-top:24px">'+t('최종 승인 환불 장부','Registre des remboursements approuvés')+'</h3>'+filters+'<div class="sheet" id="refund-sheet"></div>'+
+  '<h3 style="margin-top:24px">'+t('승인된 내부처리 내역','Traitements internes validés')+'</h3><div id="refund-internal">'+internals+'</div>',
+  '<button class="btn primary" id="refund-export">'+t('환불 장부 Excel','Remboursements Excel')+'</button><button class="btn neutral" id="refund-internal-export">'+t('내부처리 Excel','Traitements internes Excel')+'</button><button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>');
+ const selectReview=row=>{
+  const panel=$('#refund-review-editor');panel.innerHTML=reviewEditor(row);
+  root.querySelectorAll('[data-review-request]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reviewRequest===row.id&&button.dataset.reviewOrder===row.orderId)));
+  const disposition=$('#review-disposition');if(!disposition){panel.scrollIntoView({block:'nearest'});return;}
+  const refresh=()=>{
+   const cash=disposition.value==='refund';$('#review-refund-fields').hidden=!cash;$('#review-internal-fields').hidden=cash;
+   $('#review-replacement-field').hidden=disposition.value!=='replacement';$('#review-account').hidden=$('#review-method').value!=='bank';
+  };
+  disposition.addEventListener('change',refresh);$('#review-method').addEventListener('change',refresh);refresh();
+  const submit=(button,action)=>{
+   const get=id=>$('#review-'+id)?.value.trim()||'';
+   const cash=disposition.value==='refund',bank=cash&&get('method')==='bank';
+   const data={id:row.orderId,eventId,requestId:row.id,orderRevision:row.orderRevision,reviewRevision:row.reviewRevision,action,confirm:true,
+    disposition:disposition.value,amountCents:row.availableCents,operator:get('operator'),reason:get('reason'),evidence:get('evidence'),replacement:cash?'':get('replacement'),
+    method:cash?get('method'):'other',consent:!cash&&$('#review-consent').checked,fulfilled:!cash&&$('#review-fulfilled').checked};
+   if(bank&&action==='approve'){data.beneficiary=get('beneficiary');data.iban=get('iban');data.bic=get('bic');}
+   if(action==='approve'&&showFieldIssues([
+    [$('#review-operator'),!data.operator?t('담당자를 입력하세요.','Indiquez le responsable.'):''],
+    [$('#review-reason'),!data.reason?t('처리 사유를 입력하세요.','Indiquez le motif.'):''],
+    [$('#review-consent'),!cash&&!data.consent?t('고객 동의를 확인하세요.','Confirmez le consentement.'):''],
+    [$('#review-fulfilled'),!cash&&!data.fulfilled?t('실제 처리 완료를 확인하세요.','Confirmez l’exécution.'):''],
+    [$('#review-evidence'),!cash&&!data.evidence?t('고객 동의 및 처리 증빙을 입력하세요.','Indiquez les preuves du consentement et du règlement.'):''],
+    [$('#review-replacement'),data.disposition==='replacement'&&!data.replacement?t('대체 상품 및 수량을 입력하세요.','Indiquez les articles et quantités.'):''],
+    [$('#review-beneficiary'),bank&&(!row.accountRegistered||data.iban)&&!data.beneficiary?t('예금주를 입력하세요.','Indiquez le titulaire.'):''],
+    [$('#review-iban'),bank&&(!row.accountRegistered||data.beneficiary)&&!validRefundIban(data.iban?.replace(/\s/g,'').toUpperCase())?t('확인된 IBAN을 입력하세요.','Saisissez un IBAN valide.'):''],
+   ]))return;
+   if(action==='approve'&&!confirm(row.orderRef+' · '+dispositionName(data.disposition)+' · '+money(data.amountCents/100)+'\n'+t('최종 처리 승인하시겠습니까? 송금 및 메일 발송은 실행되지 않습니다.','Valider ce traitement ? Aucun virement ni e-mail ne sera envoyé.')))return;
+   void run(button,async()=>{await request('resolveRefundRequest',data);await load();await refundTable(row.orderId,action==='draft'?row.id:undefined);});
+  };
+  $('#review-draft').onclick=e=>submit(e.currentTarget,'draft');$('#review-approve').onclick=e=>submit(e.currentTarget,'approve');
+  panel.scrollIntoView({block:'nearest'});
+ };
+ $('#refund-candidates').addEventListener('click',e=>{const b=e.target.closest('[data-review-request]');if(!b)return;const row=candidates.find(r=>r.id===b.dataset.reviewRequest&&r.orderId===b.dataset.reviewOrder);if(row)selectReview(row);});
+ $('#refund-internal').addEventListener('click',e=>{
+  const b=e.target.closest('[data-review-reopen]');if(!b)return;
+  const row=internal.find(r=>r.id===b.dataset.reviewReopen&&r.orderId===b.dataset.reviewOrder);if(!row)return;
+  const reason=prompt(t('내부처리 승인 정정 사유 (반환 필요 잔액 복원)','Motif de réexamen (rétablit le solde dû)'));if(!reason?.trim())return;
+  const operator=bazaarAuth.currentUser?.displayName||prompt(t('담당자','Responsable'));if(!operator?.trim())return;
+  if(!confirm(t('내부처리 승인만 정정하며 실제 상품 및 현금 기록은 변경하지 않습니다.','Le traitement interne sera réexaminé ; aucun mouvement de stock ou de trésorerie ne sera effectué.')))return;
+  void run(b,async()=>{await request('resolveRefundRequest',{id:row.orderId,eventId,requestId:row.id,orderRevision:row.orderRevision,reviewRevision:row.reviewRevision,action:'reopen',reason,operator,confirm:true});await load();await refundTable(row.orderId,row.id);});
+ });
+ $('#refund-internal-export').onclick=()=>orderWorkbook('ASICC-internal-resolutions',[t('주문번호','Commande'),t('주문자','Client'),t('처리방식','Traitement'),t('금액 EUR','Montant EUR'),t('대체 상품','Articles de remplacement'),t('사유','Motif'),t('증빙','Preuve'),t('담당자','Responsable'),t('승인일시','Validation')],internal.map(r=>[r.orderRef,r.name,dispositionName(r.resolution.disposition),r.resolution.amountCents/100,r.resolution.replacement,r.resolution.reason,r.resolution.evidence,r.resolution.operator,r.resolution.at]));
+ const selected=candidates.find(r=>r.orderId===selectedId&&(!selectedKey||r.id===selectedKey));if(selected)selectReview(selected);
  let key=8,asc=false;
  const parisDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'});
  const rows=()=>{
   const search=$('#refund-filter').value.trim().toLowerCase(),status=$('#refund-status').value,date=$('#refund-date').value;
-  return records.filter(r=>(!status||r.status===status)&&(!date||parisDate.format(new Date(r.createdAt))===date)&&
+  return records.filter(r=>(status?r.status===status:r.status!=='void')&&(!date||parisDate.format(new Date(r.approvedAt||r.createdAt))===date)&&
    [r.orderRef,r.name,r.operator].join(' ').toLowerCase().includes(search)).sort((a,b)=>{
    const x=fields[key][1](a),y=fields[key][1](b);
    return (asc?1:-1)*(typeof x==='number'?x-y:String(x).localeCompare(String(y),fr?'fr':'ko'));
@@ -956,7 +1028,7 @@ async function refundDetail(id,key){
  modal(t('환불 상세','Détail du remboursement'),row.id,
   '<p>'+esc(refundStatus(row.status))+' · '+money(row.amountCents/100)+'</p><p>'+esc(row.reason)+'</p><p>'+esc(row.method)+' · '+esc(row.operator)+
   '</p><p>'+esc([row.beneficiary,row.iban,row.bic,row.reference].filter(Boolean).join(' · '))+'</p>'+
-  '<p>'+t('등록 계정','Compte de saisie')+' · '+esc(row.createdBy)+'</p>'+
+  '<p>'+t('등록 계정','Compte de saisie')+' · '+esc(row.createdBy)+'</p>'+(row.approvedAt?'<p>'+t('최종 승인','Validation')+' · '+esc(dateLabel(row.approvedAt))+' · '+esc(row.approvedBy)+'</p>':'')+
   (orderChange?'<p>'+t('주문금액 변경','Modification de la commande')+' · '+money(orderChange.before.totalCents/100)+' → '+money(orderChange.after.totalCents/100)+'</p>':'')+
   (edits.length?'<details><summary>'+t('정정 이력','Historique des corrections')+'</summary><ul>'+edits.map(edit=>'<li>'+
    esc(dateLabel(edit.at))+' · '+esc(edit.by)+' · '+esc(edit.reason)+' · '+money(edit.before.amountCents/100)+' → '+money(edit.after.amountCents/100)+'</li>').join('')+'</ul></details>':''),
@@ -997,25 +1069,20 @@ async function openOrderPayments(id){
  const {payment,records}=await request('orderPayments',{id,eventId:selectedEvent().id});
  const t=(ko,french)=>fr?french:ko;
  const fields=[[t('최초 주문금액','Montant initial'),payment.original],[t('현재 주문금액','Montant actuel'),payment.due],
-  [t('실제 누적 입금액','Encaissements cumulés'),payment.deposited],[t('실제 누적 환불액','Remboursements cumulés'),payment.refunded],
+  [t('실제 누적 입금액','Encaissements cumulés'),payment.deposited],[t('실제 누적 환불액','Remboursements cumulés'),payment.refunded],[t('내부처리 승인액','Règlements internes validés'),payment.internalResolved||0],
   [t('환불 필요 금액','Reste à rembourser'),payment.refundDue],[t('추가 입금 필요 금액','Reste à encaisser'),payment.additionalDue]];
  const list=records.map(row=>'<p>'+esc(dateLabel(row.at))+' · '+(row.type==='refund'?t('환불','Remboursement'):
   row.type==='depositCorrection'?t('입금 정정','Correction du virement'):t('입금','Virement'))+
   ' · '+money((row.correctedAmountCents??row.amountCents)/100)+' · '+esc([row.actualDate,row.payer,row.operator,row.by,row.reason,row.reference,row.note].filter(Boolean).join(' · '))+
   (row.type==='deposit'?'<button class="linkbtn" data-action="deposit-edit" data-id="'+esc(id)+'" data-entry="'+esc(row.id)+'">'+t('정정','Corriger')+'</button>':'')+'</p>').join('');
- const type=payment.refundDue?'refund':null;
- const form=type?'<label class="field">'+t('실제 처리 금액 (€)','Montant réellement traité (€)')+
-  '<input id="ledger-amount" type="number" min="0.01" step="0.01" value="'+(payment.refundDue||payment.additionalDue)/100+'"></label>'+
-  '<label class="field">'+t('사유','Motif')+'<input id="ledger-reason" maxlength="500"></label>'+
-  '<label class="field">'+t('은행 참조 (선택)','Référence bancaire (facultative)')+'<input id="ledger-reference" maxlength="160"></label>':'';
+ const needsReview=payment.refundDue>payment.reservedRefund||order.hasPartialRefundRequests;
  const cancellation=order.status==='canceled'?'':'<hr><label class="field">'+t('전체 취소 사유','Motif de l’annulation totale')+
   '<input id="paid-cancel-reason" maxlength="500"></label>'+(selectedEvent()?.status==='active'?
    '<label><input type="checkbox" id="paid-cancel-restore"> '+t('회수한 수량을 판매 재고에 복원','Remettre les unités récupérées en stock')+'</label>':'')+
   '<button class="btn neutral" data-action="paid-cancel" data-id="'+esc(id)+'">'+t('입금된 주문 전체 취소','Annuler la commande payée')+'</button>';
- modal(t('입금·환불 기록','Paiements et remboursements'),esc(order.ref),metrics(fields.map(([name,value])=>[name,money(value/100)]))+list+form+cancellation,
+ modal(t('입금·환불 기록','Paiements et remboursements'),esc(order.ref),metrics(fields.map(([name,value])=>[name,money(value/100)]))+list+cancellation,
   '<button class="btn neutral" data-action="close">'+t('닫기','Fermer')+'</button>'+
-  (type?'<button class="btn primary" data-action="ledger-record" data-id="'+esc(id)+'" data-kind="'+type+'">'+
-   (type==='refund'?t('완료된 은행 환불 기록','Enregistrer le remboursement effectué'):t('확인된 추가 입금 기록','Enregistrer le virement vérifié'))+'</button>':''));
+  (needsReview?'<button class="btn primary" data-action="partial-refund-requests" data-id="'+esc(id)+'">'+t('반환·내부처리 검토','Examiner le remboursement / règlement interne')+'</button>':''));
 }
 async function recordPayment(button){
  const data={id:button.dataset.id,eventId:selectedEvent().id,type:button.dataset.kind,amountCents:Math.round(Number($('#ledger-amount').value)*100),
@@ -1166,13 +1233,15 @@ function eventCashTotals(){
  return source.reduce((total,payment)=>({
   deposited:total.deposited+payment.deposited,refunded:total.refunded+payment.refunded,
   net:total.net+payment.net,refundDue:total.refundDue+payment.refundDue,reserved:total.reserved+payment.reservedRefund,
+  donation:total.donation+(payment.donation||0),replacement:total.replacement+(payment.replacement||0),otherResolution:total.otherResolution+(payment.otherResolution||0),
   additionalDue:total.additionalDue+(payment.deposited>0?payment.additionalDue:0)
- }),{deposited:0,refunded:0,net:0,refundDue:0,reserved:0,additionalDue:0});
+ }),{deposited:0,refunded:0,net:0,refundDue:0,reserved:0,additionalDue:0,donation:0,replacement:0,otherResolution:0});
 }
 function cashRows(){
  const cash=eventCashTotals(),t=(ko,french)=>fr?french:ko;
  return [[t('실제 누적 입금','Encaissements cumulés'),cash.deposited],[t('실제 누적 환불','Remboursements cumulés'),cash.refunded],
-  [t('실제 순입금','Encaissements nets'),cash.net],[t('환불 대기','Remboursements en attente'),cash.reserved],
+  [t('실제 순입금','Encaissements nets'),cash.net],[t('환불 예약·대기액','Montant réservé aux remboursements'),cash.reserved],
+  [t('기부 처리','Dons consentis'),cash.donation],[t('대체 상품 처리','Remplacements'),cash.replacement],[t('기타 내부처리','Autres règlements internes'),cash.otherResolution],
   [t('미등록 반환 필요','Remboursements à enregistrer'),Math.max(0,cash.refundDue-cash.reserved)],
   [t('추가 입금 대기','Compléments attendus'),cash.additionalDue]].map(([label,cents])=>[label,cents/100]);
 }
@@ -1204,14 +1273,17 @@ function financialBoard(estimatedSales,estimatedBuy){
  const expenses=snapshot?.expenses||eventFinancialRecord.expenses||[];
  const expenseTotal=expenses.reduce((n,item)=>n+(item.amountCents||0),0)/100;
  const locked=!!eventFinancialRecord.finalizedAt,confirmedCosts=!!eventFinancialRecord.purchaseCostsConfirmedAt;
- const sales=snapshot?snapshot.salesCents/100:estimatedSales;
+ const cash=eventCashTotals();
+ const replacement=(snapshot?snapshot.replacementCents||0:cash.replacement)/100,donation=(snapshot?snapshot.donationCents||0:cash.donation)/100,otherResolution=(snapshot?snapshot.otherResolutionCents||0:cash.otherResolution)/100;
+ const sales=snapshot?snapshot.salesCents/100:estimatedSales+replacement;
  const buy=snapshot?snapshot.purchaseCents/100:confirmedCosts?accountingEvidence().actual/100:estimatedBuy;
- const gross=finance(sales-buy),net=finance(gross-expenseTotal),margin=sales?net/sales*100:0;
+ const gross=finance(sales-buy),net=finance(gross+donation+otherResolution-expenseTotal),margin=sales?net/sales*100:0;
  const confirmed=!!snapshot||confirmedCosts;
  const status=locked?t('정산 확정','Résultat arrêté'):t('정산 미확정','Résultat provisoire');
  const figures=[[t('총매출액','Chiffre d’affaires'),money(sales)],
   [confirmed?t('상품 매입비용 TTC','Achats TTC'):t('예상 매입비용 TTC','Achats estimés TTC'),money(-buy)],
   [t('매출총이익','Marge brute'),confirmed||buy?money(gross):'—'],
+  [t('기부 처리 수입','Dons consentis'),money(donation)],[t('기타 내부처리 수입','Autres règlements internes'),money(otherResolution)],
   [t('기타 지출','Autres dépenses'),money(-expenseTotal)],
   [t('순수익','Résultat net'),confirmed||buy?money(net):'—'],
   [t('순수익률','Taux de marge nette'),sales&&(confirmed||buy)?margin.toFixed(1)+' %':'—']];
@@ -1225,7 +1297,7 @@ function financialBoard(estimatedSales,estimatedBuy){
   ' <button class="linkbtn warn" data-action="expense-delete" data-id="'+esc(item.id)+'" '+(locked?'disabled':'')+'>'+t('삭제','Supprimer')+'</button></td></tr>').join('');
  return '<section class="panel pad bazaar-financial-board"><div class="toolbar"><h3>'+t('수익 결산','Résultat financier')+
   '</h3><span class="status">'+status+'</span></div>'+estimate+metrics([[t('총매출액','Chiffre d’affaires'),money(sales)],
-   [t('총지출','Dépenses totales'),confirmed||buy?money(buy+expenseTotal):'—'],[t('순수익','Résultat net'),figures[4][1]]])+
+   [t('총지출','Dépenses totales'),confirmed||buy?money(buy+expenseTotal):'—'],[t('순수익','Résultat net'),money(net)]])+
   '<div class="sheet"><table><tbody>'+details+'</tbody></table></div><details><summary>'+t('실제 입출금','Encaissements et remboursements')+
   '</summary>'+metrics(cashRows().map(([label,value])=>[label,money(value)]))+'</details><div class="toolbar">'+
   '<h3>'+t('기타 지출 항목','Autres dépenses')+'</h3><button class="btn primary" data-action="expense-add" '+(locked?'disabled':'')+
@@ -1263,16 +1335,16 @@ function renderEstimate(){
 function profitExportRows(){
  const snapshot=eventFinancialRecord.finalizedAt&&eventFinancialRecord.snapshot;
  if(snapshot)return {sales:snapshot.salesCents/100,buy:snapshot.purchaseCents/100,other:snapshot.expenseCents/100,
-  gross:(snapshot.salesCents-snapshot.purchaseCents)/100,net:snapshot.profitCents/100,margin:(snapshot.margin??0)*100,expenses:snapshot.expenses};
- const sales=accepted().reduce((n,o)=>n+total(o),0);
+  gross:(snapshot.salesCents-snapshot.purchaseCents)/100,net:snapshot.profitCents/100,margin:(snapshot.margin??0)*100,expenses:snapshot.expenses,donation:(snapshot.donationCents||0)/100,otherResolution:(snapshot.otherResolutionCents||0)/100};
+ const cash=eventCashTotals(),sales=accepted().reduce((n,o)=>n+total(o),0)+cash.replacement/100,donation=cash.donation/100,otherResolution=cash.otherResolution/100;
  const buy=eventFinancialRecord.purchaseCostsConfirmedAt?accountingEvidence().actual/100:vendors().reduce((n,v)=>n+poTotal(v),0);
- const expenses=eventFinancialRecord.expenses||[],other=expenses.reduce((n,x)=>n+x.amountCents,0)/100,gross=finance(sales-buy),net=finance(gross-other);
- return {sales,buy,other,gross,net,margin:sales?net/sales*100:0,expenses};
+ const expenses=eventFinancialRecord.expenses||[],other=expenses.reduce((n,x)=>n+x.amountCents,0)/100,gross=finance(sales-buy),net=finance(gross+donation+otherResolution-other);
+ return {sales,buy,other,gross,net,margin:sales?net/sales*100:0,expenses,donation,otherResolution};
 }
 function profitLabels(x){
  const t=language;
  return [[t('총매출액','Chiffre d’affaires'),x.sales],[t('상품 매입비용 TTC','Achats TTC'),x.buy],
-  [t('매출총이익','Marge brute'),x.gross],[t('기타 지출','Autres dépenses'),x.other],[t('순수익','Résultat net'),x.net]];
+  [t('매출총이익','Marge brute'),x.gross],[t('기부 처리 수입','Dons consentis'),x.donation||0],[t('기타 내부처리 수입','Autres règlements internes'),x.otherResolution||0],[t('기타 지출','Autres dépenses'),x.other],[t('순수익','Résultat net'),x.net]];
 }
 function profitTitle(){return language('ASICC · 전체 바자회 수익 결산','ASICC · Résultat financier du bazar');}
 function profitEventName(){const event=selectedEvent();return (fr?event?.raw?.nameFr:event?.name)||event?.name||'';}
@@ -1287,7 +1359,8 @@ function exportProfitExcel(){
   [t('기타 지출 항목','Autres dépenses'),t('금액 EUR','Montant EUR')],...x.expenses.map(e=>[e.name,e.amountCents/100])];
  const sheet=XLSX.utils.aoa_to_sheet(rows);
  sheet['!cols']=[{wch:42},{wch:25},{wch:12}];
- if(sheet.C11)sheet.C11.z='0.0%';
+ const ratioRow=rows.findIndex(row=>row[0]===t('순수익률','Taux de marge nette'))+1;
+ if(sheet['C'+ratioRow])sheet['C'+ratioRow].z='0.0%';
  const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,t('수익 결산','Résultat'));
  XLSX.writeFile(book,fr?'ASICC-resultat-bazar.xlsx':'ASICC-바자회-수익결산.xlsx');
 }
@@ -1959,9 +2032,9 @@ function handleModalAction(action,button){
    [$('#refund-actual'),!$('#refund-actual').value?language('실제 환불 일시를 입력하세요.','Indiquez la date et l’heure du remboursement.'):''],
    [$('#refund-actual-operator'),!$('#refund-actual-operator').value.trim()?language('환불 담당자를 입력하세요.','Indiquez le responsable.'):''],
   ]))return true;
-  if(confirm(language('은행 환불이 실제로 완료되었습니까?','Le remboursement bancaire a-t-il été effectué ?')))run(button,async()=>{
+  if(confirm(language('실제 환불이 완료되었습니까?','Le remboursement a-t-il été effectué ?')))run(button,async()=>{
    await request('finishRefund',{id,eventId:selectedEvent().id,requestId:button.dataset.refund,completedAt:parisToIso($('#refund-actual').value),
-    operator:$('#refund-actual-operator').value,reference:$('#refund-actual-reference').value,confirm:true});await load();await refundModal(id);
+    operator:$('#refund-actual-operator').value,reference:$('#refund-actual-reference').value,confirm:true});await load();await refundTable();
   });return true;
  }
  if(action==='refund-void'||action==='refund-void-restore'){

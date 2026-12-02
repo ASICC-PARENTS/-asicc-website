@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {balanceRefundRequest,partialRefundRequest,reservePartialRefund,normalizeRefundAccount,publicRefundRequest} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
+import {balanceRefundRequest,partialRefundRequest,normalizeRefundAccount,publicRefundRequest} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
+import {reviewAmount,resolveRefund,approvedRefund,openCandidate} from '../firebase-functions-bazaar/bazaar/refund-resolution.mjs';
+import {orderPaymentSummary} from '../firebase-functions-bazaar/bazaar/order-payments.mjs';
 import {renderOrderEmail} from '../firebase-functions-bazaar/bazaar/order-email.mjs';
 const items=[{id:'rice',titleKo:'쌀',titleFr:'Riz',qty:1,priceCents:2300}];
 const removed=[{id:'hotdog',titleKo:'비건 핫도그',titleFr:'Hot-dog végétalien',qty:2,priceCents:2000}];
@@ -17,18 +19,81 @@ test('partial refund estimates are capped by actual unreserved funds and do not 
  assert.equal(normalizeRefundAccount({...valid,iban:'FR0012'}),null);
  assert.deepEqual(normalizeRefundAccount(valid),{beneficiary:valid.beneficiary,iban:valid.iban,bic:valid.bic});
 });
-test('confirmed bank payment + customer account is reserved once and never writes actual refund',()=>{
- const request={...partialRefundRequest(original,change),account:normalizeRefundAccount(valid),status:'registered'};
- const writes=[];const ref={collection:name=>({doc:id=>name+'/'+id})};
- const tx={create:(p,v)=>writes.push([p,v]),update:(p,v)=>writes.push([p,v])};
- const order={...original,items,totalCents:2300,reservedRefundCents:2000};
- const reserved=reservePartialRefund(tx,ref,order,request,null,at,2000);
- assert.equal(reserved,4000);assert.equal(writes.length,2);assert.equal(writes[0][1].amountCents,2000);assert.equal(writes[0][1].status,'pending');
- assert.equal(writes[0][1].iban,valid.iban);assert.equal(order.refundedCents,0);
- assert.equal(reservePartialRefund(tx,ref,order,request,writes[0][1],at,reserved),reserved);
- assert.equal(writes.length,2);
- const view=publicRefundRequest(order,request,writes[0][1]);
- assert.equal(view.status,'pending');assert.ok(!JSON.stringify(view).includes(valid.iban));
+function fixture({legacy=false,account=true,synthetic=false}={}){
+ const order={...original,items,totalCents:2300,revision:1,email:'fixture@example.test'};
+ const request=synthetic?balanceRefundRequest(order,at):{...partialRefundRequest(original,change),...(account?{account:normalizeRefundAccount(valid),status:'registered'}:{})};
+ order.partialRefundIds=synthetic?[]:[request.id];
+ const records=new Map([['order',order]]);
+ const requestPath='order/partialRefundRequests/'+request.id,refundPath='order/refunds/'+request.id;
+ if(!synthetic)records.set(requestPath,request);
+ if(legacy){order.reservedRefundCents=4000;request.status='reserved';records.set(refundPath,{id:request.id,createdAt:at,status:'pending',createdBy:'customer-rib',amountCents:4000});}
+ const doc=path=>({path,collection:name=>({doc:id=>doc(path+'/'+name+'/'+id)})});
+ const db={runTransaction:async fn=>{
+  const writes=[];const tx={get:async ref=>{assert.equal(writes.length,0,'Firestore reads precede writes');return {data:()=>structuredClone(records.get(ref.path))};},
+   create:(ref,v)=>writes.push(()=>{assert.ok(!records.has(ref.path));records.set(ref.path,structuredClone(v));}),
+   update:(ref,v)=>writes.push(()=>{assert.ok(records.has(ref.path));records.set(ref.path,{...records.get(ref.path),...structuredClone(v)});})};
+  const result=await fn(tx);writes.forEach(write=>write());return result;
+ }};
+ const decide=(extra={})=>resolveRefund({db,ref:doc('order'),financialRef:doc('financial'),orderId:order.id,eventId:order.eventId,actor:'admin',at,
+  fail:(code,message)=>{throw Object.assign(new Error(message),{code});},data:{requestId:request.id,action:'approve',orderRevision:1,reviewRevision:0,disposition:'refund',amountCents:4000,operator:'Fixture',reason:'Inventory shortage',confirm:true,...extra}});
+ return {records,requestPath,refundPath,request,decide,order};
+}
+test('RIB registration alone is not approval; draft reserves nothing; approval is idempotent and only reserves actual refund',async()=>{
+ const f=fixture();
+ assert.equal(reviewAmount(f.order,f.request,null),4000);
+ assert.equal(publicRefundRequest(f.order,f.request,null).status,'awaitingBalance');
+ assert.ok(openCandidate(f.request,null));
+ assert.ok(!JSON.stringify(publicRefundRequest(f.order,f.request,null)).includes(valid.iban));
+ await f.decide({action:'draft'});
+ assert.equal(f.records.has(f.refundPath),false);
+ assert.equal(orderPaymentSummary(f.records.get('order')).reservedRefund,0);
+ await assert.rejects(f.decide(),{code:'failed-precondition'});
+ const approved=await f.decide({reviewRevision:1});
+ assert.equal(approved.payment.reservedRefund,4000);
+ assert.equal(approved.payment.refunded,0);
+ assert.ok(approvedRefund(f.records.get(f.refundPath)));
+ assert.equal(f.records.get(f.refundPath).iban,valid.iban);
+ assert.equal(f.records.get(f.requestPath).resolution.status,'approved');
+ await f.decide({reviewRevision:1});
+ assert.equal(orderPaymentSummary(f.records.get('order')).reservedRefund,4000);
+ assert.equal([...f.records.keys()].filter(k=>k.includes('/refunds/')).length,1);
+});
+test('internal decisions require consent, evidence and completion, preserve actual receipts and do not produce refund ledger entries',async()=>{
+ for(const [disposition,field] of [['donation','donationCents'],['replacement','replacementCents'],['other','otherResolutionCents']]){
+  const f=fixture({synthetic:true,account:false});
+  await assert.rejects(f.decide({disposition}),{code:'invalid-argument'});
+  const data={disposition,consent:true,fulfilled:true,evidence:'Customer agreement',replacement:'2 replacement products at agreed value'};
+  await f.decide({...data,action:'draft'});
+  assert.equal(orderPaymentSummary(f.records.get('order')).internalResolved,0);
+  const approved=await f.decide({...data,reviewRevision:1});
+  assert.equal(approved.payment.internalResolved,4000);
+  assert.equal(approved.payment.net,6300);assert.equal(approved.payment.refunded,0);assert.equal(approved.payment.refundDue,0);
+  assert.equal(f.records.get('order')[field],4000);
+  assert.equal(f.records.has(f.refundPath),false);
+  assert.equal(publicRefundRequest(f.records.get('order'),f.records.get(f.requestPath),null).status,'internal');
+  await f.decide({reviewRevision:2,action:'reopen'});
+  assert.equal(orderPaymentSummary(f.records.get('order')).refundDue,4000);
+  assert.equal(f.records.get('order')[field],0);
+  assert.ok(f.records.has(f.requestPath+'/resolutionHistory/3'));
+ }
+});
+test('legacy automatic RIB reservation requires approval; can be promoted or released without duplication',async()=>{
+ const f=fixture({legacy:true});
+ assert.equal(approvedRefund(f.records.get(f.refundPath)),false);
+ assert.equal(reviewAmount(f.order,f.request,f.records.get(f.refundPath)),4000);
+ assert.equal((await f.decide()).payment.reservedRefund,4000);
+ assert.equal(approvedRefund(f.records.get(f.refundPath)),true);
+ const g=fixture({legacy:true});
+ const result=await g.decide({disposition:'donation',consent:true,fulfilled:true,evidence:'Consent from customer'});
+ assert.equal(result.payment.reservedRefund,0);assert.equal(result.payment.internalResolved,4000);
+ assert.equal(g.records.get(g.refundPath).status,'void');assert.equal(approvedRefund(g.records.get(g.refundPath)),false);
+});
+test('bank approval requires RIB and finalized financial records cannot be changed',async()=>{
+ const f=fixture({account:false});
+ await assert.rejects(f.decide(),{code:'failed-precondition'});
+ f.records.set('financial',{finalizedAt:at});
+ await assert.rejects(f.decide({disposition:'refund',method:'cash'}),{code:'failed-precondition'});
+ assert.equal(f.records.has(f.refundPath),false);
 });
 test('partial refund email uses bilingual change table and protected refund link; no account data',()=>{
  for(const lang of ['ko','fr']){
@@ -52,9 +117,8 @@ test('balance requests include overpayment, historical correction, canceled orde
  const canceled={...paid,canceledAt:at};
  const cancellation=balanceRefundRequest(canceled,at);
  assert.equal(cancellation.estimatedCents,6300);assert.equal(cancellation.totalCents,0);
- const writes=[],ref={collection:name=>({doc:id=>name+'/'+id})},tx={create:(p,v)=>writes.push(v),update:(p,v)=>writes.push(v)};
- assert.equal(reservePartialRefund(tx,ref,canceled,{...cancellation,account:normalizeRefundAccount(valid)},null,at,0),6300);
- assert.equal(writes[0].status,'pending');assert.equal(publicRefundRequest(canceled,cancellation,null).currentItems.length,0);
+ assert.equal(reviewAmount(canceled,cancellation,null),6300);
+ assert.equal(publicRefundRequest(canceled,cancellation,null).currentItems.length,0);
  const overpaid={...paid,originalTotalCents:2300,canceledItems:[],depositedCents:2800};
  const excess=balanceRefundRequest(overpaid,at);
  assert.equal(excess.estimatedCents,500);assert.equal(excess.items.length,0);

@@ -46,7 +46,7 @@ const payload={id,token,requestId};
 const demo=bazaarTestMode&&params.get('demo')==='1'&&!id&&!requestId&&!token;
 const demoRequest={orderRef:'TEST-001',items:[{titleKo:'핫도그',titleFr:'Hot-dogs',qty:2,priceCents:500}],currentItems:[{titleKo:'떡볶이',titleFr:'Tteokbokki',qty:2,priceCents:500}],currentTotalCents:1000,estimatedCents:1000,amountCents:null,status:'awaitingAccount',editable:true,accountRegistered:false,ibanLast4:''};
 if(demo){root.querySelector<HTMLElement>('#rib-test')!.textContent=t('화면 시연 · 아래 예시 계좌정보는 서버에 저장되지 않습니다.','Démonstration · Les coordonnées ne sont pas enregistrées sur le serveur.');}
-const status=(value:string)=>({awaitingAccount:t('계좌정보 등록 대기','Coordonnées à enregistrer'),awaitingPayment:t('등록 완료 · 은행 입금 확인 대기','Coordonnées enregistrées · virement à vérifier'),awaitingBalance:t('계좌정보 등록 완료 · 추가 확인 대기','Coordonnées enregistrées · vérification du solde'),pending:t('환불 대기','Remboursement en attente'),completed:t('환불 완료','Remboursement effectué'),void:t('환불 요청 종료','Demande clôturée'),review:t('협회 확인 필요','Vérification nécessaire')}[value]||value);
+const status=(value:string)=>({awaitingAccount:t('계좌정보 등록 대기','Coordonnées à enregistrer'),awaitingPayment:t('등록 완료 · 은행 입금 확인 대기','Coordonnées enregistrées · virement à vérifier'),awaitingBalance:t('계좌정보 등록 완료 · 운영진 승인 대기','Coordonnées enregistrées · validation par l’association'),pending:t('환불 대기','Remboursement en attente'),completed:t('환불 완료','Remboursement effectué'),void:t('환불 요청 종료','Demande clôturée'),review:t('협회 확인 필요','Vérification nécessaire'),internal:t('내부처리 완료','Traitement convenu effectué')}[value]||value);
 function draw(r:any){
  const lines=(items:any[])=>items.map(i=>'<div class="buyer-line"><span>'+h(fr?i.titleFr:i.titleKo)+' × '+i.qty+'</span><strong>'+eFormat(i.qty*i.priceCents)+'</strong></div>').join('');
  summary.innerHTML='<p class="buyer-hint">'+t('주문번호','Référence')+' · <strong>'+h(r.orderRef)+'</strong></p>'+
@@ -54,7 +54,7 @@ function draw(r:any){
  (r.items.length?'<h2>'+(r.pickupShortage?t('미수령 상품','Articles non remis'):t('환불 대상 상품','Articles concernés'))+'</h2>'+lines(r.items):'')+
  '<h2 style="margin-top:22px">'+(r.pickupShortage?t('정산 대상 상품','Articles facturés'):t('변경된 주문내역','Commande mise à jour'))+'</h2>'+lines(r.currentItems)+
  '<div class="buyer-total"><span>'+t('현재 주문금액','Total actuel')+'</span><strong>'+eFormat(r.currentTotalCents)+'</strong></div>'+
- '<div class="buyer-guidance" style="margin-top:18px"><strong>'+t(r.amountCents===null?'예상 환불액':'확정 환불액',r.amountCents===null?'Remboursement estimé':'Remboursement confirmé')+' · '+eFormat(r.amountCents??r.estimatedCents)+'</strong><p>'+t('실제 입금 및 차액 확인 후 환불을 진행합니다.','Le remboursement intervient après vérification du virement et du solde.')+'</p></div>'+
+ '<div class="buyer-guidance" style="margin-top:18px"><strong>'+(r.status==='internal'?t('내부처리 금액','Montant du règlement interne'):t(r.amountCents===null?'예상 환불액':'확정 환불액',r.amountCents===null?'Remboursement estimé':'Remboursement confirmé'))+' · '+eFormat(r.amountCents??r.estimatedCents)+'</strong><p>'+(r.status==='internal'?t('고객과 합의한 내부처리가 완료되었습니다.','Le traitement convenu avec le client a été effectué.'):t('실제 입금 및 차액 확인과 운영진 승인 후 환불을 진행합니다.','Le remboursement intervient après vérification du virement, du solde et validation par l’association.'))+'</p></div>'+
  (r.accountRegistered?'<p class="buyer-hint">'+t('등록된 IBAN 끝 4자리','IBAN enregistré, 4 derniers caractères')+' · '+h(r.ibanLast4)+'</p>':'');
  form.hidden=!r.editable;
  if(r.accountRegistered&&r.editable)feedback.textContent=t('계좌정보가 접수되었습니다. 환불 처리 전까지 다시 등록할 수 있습니다.','Vos coordonnées ont été enregistrées. Vous pouvez les modifier avant le traitement.');
@@ -68,7 +68,7 @@ form.addEventListener('submit',async event=>{
  event.preventDefault();const fields=new FormData(form);const iban=compactIban(fields.get('iban'));
  if(!validRefundIban(iban)){feedback.textContent=t('IBAN 형식 및 검증번호를 확인해 주세요.','Vérifiez le format et la clé de l’IBAN.');return;}
  const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;submit.disabled=true;
- if(demo){form.reset();draw({...demoRequest,status:'pending',amountCents:1000,accountRegistered:true,ibanLast4:iban.slice(-4),editable:false});feedback.textContent=t('시연 완료 · 실제 등록 및 송금 없음','Démonstration terminée · Aucun enregistrement ni virement réel');submit.disabled=false;return;}
+ if(demo){form.reset();draw({...demoRequest,status:'awaitingBalance',amountCents:null,accountRegistered:true,ibanLast4:iban.slice(-4),editable:true});feedback.textContent=t('시연 완료 · 실제 등록 및 송금 없음','Démonstration terminée · Aucun enregistrement ni virement réel');submit.disabled=false;return;}
  try{const {request}=await buyerAction({...payload,action:'refundAccountSubmit',beneficiary:String(fields.get('beneficiary')),iban,bic:String(fields.get('bic')||''),confirm:fields.get('confirm')==='on'});
  form.reset();draw(request);feedback.textContent=t('환불 계좌정보가 등록되었습니다. 실제 환불은 입금 확인 및 관리자 처리 후 완료됩니다.','Coordonnées enregistrées. Le remboursement sera effectué après vérification et traitement par l’association.');
  }catch(error){feedback.textContent=t('등록하지 못했습니다. 계좌정보를 확인하거나 협회에 문의해 주세요.','Enregistrement impossible. Vérifiez vos coordonnées ou contactez l’association.');}

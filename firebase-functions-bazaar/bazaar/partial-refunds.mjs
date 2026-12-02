@@ -19,18 +19,19 @@ export function partialRefundRequest(order,{revision,at,items,totalCents,removed
  return {id:partialRefundKey(order.id,revision),eventId:order.eventId,revision,createdAt:at,estimatedCents:estimate,
   previousTotalCents:order.totalCents,totalCents,items:removed,status:'awaitingAccount',...(pickupShortage?{pickupShortage:true,reason}: {})};
 }
-export function balanceRefundRequest(order,at){
+export function balanceRefundRequest(order,at,{allowNoEmail=false}={}){
  const payment=orderPaymentSummary(order),amount=payment.refundDue-payment.reservedRefund;
- if(!order.bankConfirmedAt||!order.email||amount<=0)return null;
+ if(!order.bankConfirmedAt||(!allowNoEmail&&!order.email)||amount<=0)return null;
  const revision=order.revision||0;
- return {id:createHash('sha256').update(JSON.stringify([order.id,'balance-rib',revision,payment.deposited,payment.refunded,payment.due,payment.reservedRefund])).digest('hex').slice(0,32),
+ return {id:createHash('sha256').update(JSON.stringify([order.id,'balance-rib',revision,payment.deposited,payment.refunded,payment.due,payment.reservedRefund,...(payment.internalResolved?[payment.internalResolved]:[])])).digest('hex').slice(0,32),
   eventId:order.eventId,revision,createdAt:at,estimatedCents:amount,previousTotalCents:payment.original,totalCents:payment.due,
   items:order.canceledAt?(order.items?.length?order.items:(order.canceledItems||[])):[...(order.canceledItems||[]),...(order.shortageItems||[])],status:'awaitingAccount',balanceRequest:true,...(order.shortageItems?.length?{pickupShortage:!order.canceledItems?.length,shortageItems:order.shortageItems}:{})};
 }
 export function requestStatus(order,request,refund){
+ if(request.status==='resolved')return 'internal';
  if(refund?.status==='completed')return 'completed';
- if(refund?.status==='void')return 'void';
- if(refund?.status==='pending')return 'pending';
+ if(refund?.status==='void'&&request.status==='reserved')return 'void';
+ if(refund?.status==='pending')return refund.createdBy==='customer-rib'&&!refund.approvedAt?'review':'pending';
  if(request.status==='reserved'||request.status==='superseded')return 'review';
  if(!request.account)return 'awaitingAccount';
  if(!order.bankConfirmedAt)return 'awaitingPayment';
@@ -38,33 +39,10 @@ export function requestStatus(order,request,refund){
 }
 export function publicRefundRequest(order,request,refund){
  return {id:request.id,orderRef:order.orderRef,revision:request.revision,previousTotalCents:request.previousTotalCents,
-  totalCents:request.totalCents,estimatedCents:request.estimatedCents,amountCents:refund?.amountCents??(request.balanceRequest?Math.min(request.estimatedCents,Math.max(0,orderPaymentSummary(order).refundDue-orderPaymentSummary(order).reservedRefund)):null),
+  totalCents:request.totalCents,estimatedCents:request.estimatedCents,amountCents:request.status==='resolved'?request.amountCents:(refund?.status!=='void'?refund?.amountCents:undefined)??(request.balanceRequest?Math.min(request.estimatedCents,Math.max(0,orderPaymentSummary(order).refundDue-orderPaymentSummary(order).reservedRefund)):null),
   items:request.items.map(({titleKo,titleFr,qty,priceCents})=>({titleKo,titleFr,qty,priceCents})),
   currentItems:(order.canceledAt?[]:order.items).map(({titleKo,titleFr,qty,priceCents})=>({titleKo,titleFr,qty,priceCents})),
   currentTotalCents:order.canceledAt?0:order.totalCents,bankConfirmed:!!order.bankConfirmedAt,
-  pickupShortage:request.pickupShortage===true,status:requestStatus(order,request,refund),accountRegistered:!!request.account,
-  ibanLast4:request.account?.iban?.slice(-4)||'',editable:!['reserved','superseded'].includes(request.status)&&(!order.canceledAt||request.balanceRequest===true)};
-}
-// Caller must read all requests/ledger entries before writing. Return only the new reserved total.
-export function reservePartialRefund(tx,ref,order,request,existing,at,reserved){
- if(!order.bankConfirmedAt||(order.canceledAt&&!request.balanceRequest)||!request.account||['reserved','superseded'].includes(request.status)||existing)return reserved;
- const amount=Math.min(request.estimatedCents,Math.max(0,orderPaymentSummary(order).refundDue-reserved));
- if(amount<=0)return reserved;
- const {beneficiary,iban,bic}=request.account;
- const record={id:request.id,eventId:order.eventId,kind:'balance',status:'pending',amountCents:amount,
-  createdAt:at,createdBy:'customer-rib',reason:request.pickupShortage?'Non-delivery / RIB registered':'Partial cancellation / RIB registered',method:'bank',operator:'ASICC',
-  publicReason:'',note:'',beneficiary,iban,bic,restoreStock:false,calculatedCents:request.estimatedCents,differenceReason:'',
-  items:request.items,...(request.pickupShortage?{pickupShortage:true}:{}),revision:request.revision,partialRefundRequestId:request.id};
- tx.create(ref.collection('refunds').doc(request.id),record);
- tx.update(partialRefundRef(ref,request.id),{status:'reserved',reservedAt:at,amountCents:amount,account:request.account,accountUpdatedAt:request.accountUpdatedAt||at});
- return reserved+amount;
-}
-export async function reserveRegisteredPartialRefunds(tx,ref,order,at){
- let reserved=order.reservedRefundCents||0;
- if(!order.bankConfirmedAt||!order.partialRefundIds?.length)return reserved;
- const records=await Promise.all(order.partialRefundIds.map(async key=>({
-  request:(await tx.get(partialRefundRef(ref,key))).data(),refund:(await tx.get(ref.collection('refunds').doc(key))).data()
- })));
- for(const {request,refund} of records)if(request)reserved=reservePartialRefund(tx,ref,order,request,refund,at,reserved);
- return reserved;
+  pickupShortage:request.pickupShortage===true,internalDisposition:request.status==='resolved'?request.resolution?.disposition||'other':null,status:requestStatus(order,request,refund),accountRegistered:!!request.account,
+  ibanLast4:request.account?.iban?.slice(-4)||'',editable:!['reserved','superseded','resolved'].includes(request.status)&&(!refund||refund.status==='void')&&(!order.canceledAt||request.balanceRequest===true)};
 }
