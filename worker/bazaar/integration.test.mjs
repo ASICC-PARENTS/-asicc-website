@@ -345,7 +345,15 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   assert.equal(posted.payment.refundDue,addition.totalCents);
   assert.ok((await db.doc(`bazaarOrders/${addition.id}`).get()).data().canceledAt);
   assert.equal((await productRef.get()).data().soldQty,1);
-  await admin('recordOrderPayment',{id:addition.id,eventId,requestId:id(),amountCents:addition.totalCents,type:'refund',reason:'Synthetic late deposit refund'});
+  await admin('recordOrderPayment',{id:addition.id,eventId,requestId:id(),amountCents:addition.totalCents,type:'refund',reason:'Synthetic late deposit refund'},412);
+  const review=(await admin('eventPartialRefunds',{eventId,ids:[addition.id]})).requests.find(row=>row.canReview);
+  assert.equal(review.availableCents,addition.totalCents);
+  await admin('resolveRefundRequest',{id:addition.id,eventId,requestId:review.id,orderRevision:review.orderRevision,reviewRevision:review.reviewRevision,
+    amountCents:review.availableCents,disposition:'refund',action:'approve',method:'cash',operator:'Fixture',reason:'Synthetic late deposit refund',confirm:true});
+  const approved=(await admin('eventRefunds',{eventId,ids:[addition.id]})).refunds;
+  assert.equal(approved.length,1);assert.equal(approved[0].status,'pending');
+  await admin('finishRefund',{id:addition.id,eventId,requestId:approved[0].id,completedAt:when(-1000),operator:'Fixture',confirm:true});
+  assert.equal((await admin('orderPayments',{id:addition.id,eventId})).records.length,2);
   assert.equal((await db.doc(`bazaarOutbox/${addition.id}_bulkCancel`).get()).exists,false);
   await admin('savePurchaseOrder',{...purchase,revision:2,confirm:true,confirmClosedEdit:true,info:{number:'PO-TEST',date:'2026-11-25'}});
   const upload=async name=>{
