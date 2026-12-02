@@ -54,3 +54,10 @@
 .pickup-password-result code{font-size:22px;font-weight:800;word-break:break-all;user-select:all}
 .pickup-login{max-width:480px;margin:28px auto;padding:24px;background:#fff}
 .pickup-login h1{font-size:25px}.pickup-login .btn{width:100%;min-height:50px;font-size:17px;margin-top:12px}
+
+.pickup-qty-detail{display:block;color:#71646a;font-size:12px;font-weight:500;margin-top:3px}
+.pickup-canceled,.pickup-correction-note{border-left:3px solid #986d7b;background:#f7f1f3;padding:8px;margin:8px 0;font-size:13px}
+.pickup-card [data-pickup-action="correct-one"]{width:100%;margin-top:8px;min-height:44px}
+.pickup-correct-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
+.pickup-correct-grid>div,.pickup-correct-grid>label{display:flex;flex-direction:column;text-align:center;gap:6px;min-width:0}
+.pickup-correct-grid b,.pickup-correct-grid input{font-size:23px;min-height:46px;box-sizing:border-box;text-align:center;width:100%}

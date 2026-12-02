@@ -453,9 +453,9 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
       return pickupAccessAdmin({db,eventRef,archiveRef:eventArchives.doc(data.eventId),data:{...data,op},actor:req.auth.uid,fail:(code,message)=>{throw new HttpsError(code,message);}});
     }
-    if(op==='pickupList'||op==='pickupCommit'){
+    if(['pickupList','pickupCommit','pickupCorrect'].includes(op)){
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
-      return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,fail:(code,message)=>{throw new HttpsError(code,message);}});
+      return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,requireOpenAccounting,fail:(code,message)=>{throw new HttpsError(code,message);}});
     }
     if(op==='getHomePopup')return {popup:(await readHomePopup()).settings};
     if(op==='saveHomePopup'){
@@ -1231,6 +1231,11 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(inventory.some((doc,i)=>!doc.exists||event.scopedProducts&&doc.data().bazaarEventId!==eventId||doc.data().soldQty<canceled[i].qty))
           throw new HttpsError('failed-precondition','재고를 복원할 수 없는 상품이 있습니다.');
         const afterItems=order.items.map(item=>({...item,qty:item.qty-(canceled.find(line=>line.id===item.id)?.qty||0)})).filter(item=>item.qty>0);
+        if(kind==='items'){
+          const pickup=(await tx.get(db.doc('bazaarPickupRecords/'+id))).data();
+          if(pickup?.eventId===eventId&&canceled.some(item=>(pickup.items||[]).find(row=>row.id===item.id)?.qty>(afterItems.find(row=>row.id===item.id)?.qty||0)))
+            throw new HttpsError('failed-precondition','픽업 관리에서 미수령 상품의 실제 수령 수량을 먼저 정정해 주세요.');
+        }
         const total=payment.due-(kind==='items'?calculated:kind==='price'?amount:0);
         if(total<0||amount+reserved>payment.net-total)throw new HttpsError('failed-precondition','기존 환불 대기를 포함해 실제 환불 가능 금액을 초과했습니다.');
         const financialOnly=!['items','price'].includes(kind);

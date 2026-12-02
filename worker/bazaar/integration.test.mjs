@@ -371,6 +371,35 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   assert.ok(afterDelete.managementNumber>draft.managementNumber);
   assert.equal((await db.doc('bazaarEventNumbers/'+draft.id).get()).data().number,draft.managementNumber);
   await admin('deleteDraft',{id:afterDelete.id,confirm:true});
+  // Closed event: correction first, refund second. No changes to order/payment/stock from the correction.
+  const beforeFix=(await db.doc('bazaarOrders/'+confirmed.id).get()).data();
+  const stockBeforeFix=(await productRef.get()).data();
+  const pickupReceipt=(await admin('pickupList',{eventId})).orders.find(row=>row.id===confirmed.id);
+  const correctionInput={id:confirmed.id,revision:pickupReceipt.revision,orderRevision:pickupReceipt.orderRevision,
+    reason:'Synthetic pickup shortage',items:[{id:productId,qty:0}]};
+  const refundInput={id:confirmed.id,eventId,revision:pickupReceipt.orderRevision,requestId:id(),kind:'items',
+    amountCents:confirmed.totalCents,reason:'Synthetic pickup shortage',method:'bank',operator:'Test admin',
+    items:[{id:productId,qty:1}],restoreStock:false,confirm:true};
+  await admin('createRefund',refundInput,412);
+  await call('bazaarAdmin',{op:'pickupCorrect',eventId,confirm:true,orders:[correctionInput]},member.idToken,403);
+  await visitor('pickupCorrect',{confirm:true,orders:[correctionInput]},400);
+  await admin('pickupCorrect',{eventId,confirm:true,orders:[{...correctionInput,reason:''}]},400);
+  await admin('pickupCorrect',{eventId,confirm:true,orders:[correctionInput]});
+  await admin('pickupCorrect',{eventId,confirm:true,orders:[correctionInput]},412);
+  const fixed=(await admin('pickupList',{eventId})).orders.find(row=>row.id===confirmed.id);
+  assert.equal(fixed.received,0);assert.equal(fixed.remaining,1);assert.equal(fixed.status,'pending');
+  assert.deepEqual((await db.doc('bazaarOrders/'+confirmed.id).get()).data(),beforeFix);
+  assert.deepEqual((await productRef.get()).data(),stockBeforeFix);
+  const audit=(await db.doc('bazaarPickupRecords/'+confirmed.id+'/revisions/'+fixed.revision).get()).data();
+  assert.equal(audit.action,'correct');assert.equal(audit.reason,correctionInput.reason);
+  assert.equal(audit.previousItems[0].qty,1);assert.equal(audit.items[0].qty,0);
+  const pendingRefund=await admin('createRefund',refundInput);
+  assert.equal(pendingRefund.refund.status,'pending');
+  assert.equal(pendingRefund.payment.reservedRefund,confirmed.totalCents);
+  const refunded=(await admin('pickupList',{eventId})).orders.find(row=>row.id===confirmed.id);
+  assert.equal(refunded.status,'canceled');assert.equal(refunded.discrepancy,false);
+  assert.equal(refunded.canceledItems[0].qty,1);assert.equal(refunded.remaining,0);
+  assert.deepEqual((await productRef.get()).data(),stockBeforeFix);
 });
 
 test('B2 transport mock isolates object keys and exposes posted photos only', async () => {
