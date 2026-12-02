@@ -1639,7 +1639,7 @@ if(a==='order-filter'){store.orderFilter=b.dataset.value;persistOrdersView();rer
  mail.textContent='이메일 발송 상태 확인 중…';
  $('#modal-body').append(mail);
  const order=store.orders.find(order=>order.id===b.dataset.id);
- if(order&&!order.bankConfirmedAt&&!canManageOrder()){
+ if(order&&order.source!=='onsite'&&!order.bankConfirmedAt&&!canManageOrder()){
   const review=document.createElement('button');
   review.type='button';review.className='btn neutral';review.textContent='늦은 입금 검토 등록';
   review.addEventListener('click',()=>void run(review,async()=>{
@@ -1660,7 +1660,8 @@ if(a==='order-filter'){store.orderFilter=b.dataset.value;persistOrdersView();rer
   }));
   $('#modal-body').append(review);
  }
- void showOrderMail(b.dataset.id,mail,selectedEvent().id,request);
+ if(order?.source==='onsite')mail.textContent=language('현장판매 · 고객 이메일 발송 없음','Vente sur place · aucun e-mail client');
+ else void showOrderMail(b.dataset.id,mail,selectedEvent().id,request);
 }
 if(a==='confirm')void confirmOrder(b.dataset.id,b);
 if(a==='scope'){store.settleScope=b.dataset.value;rerender();}if(a==='vendor'){store.vendor=b.dataset.value;rerender();}if(a==='po-add')addPOModal();if(a==='po-del'){const ar=editablePO(store.vendor);if(confirm(language('발주서에서 해당 품목을 삭제할까요? 고객 주문 원본은 유지됩니다.','Retirer cet article du bon fournisseur ? Les commandes clients restent inchangées.'))){const x=ar.findIndex(p=>p.id===b.dataset.id);if(x>=0)ar.splice(x,1);rerender();}}
@@ -1951,6 +1952,7 @@ function openShopPreview(snapshot=selectedEvent(),language='ko',device='desktop'
 }
 function readDraftForm(){return eventFormFields(id=>$('#'+id)?.value||'');}
 function handleScreenAction(action,button){
+ if(['onsite-sale','hello-payout','loss-add','loss-void','loss-excel'].includes(action))return handleModalAction(action,button);
  if(action==='order-list-excel'){exportOrderList();return true;}
  if(action==='pickup-excel'){exportPickupOrders();return true;}
  if(action==='order-sort-column'){const key=button.dataset.key;store.sortAsc=store.sortKey===key?!store.sortAsc:true;store.sortKey=key;persistOrdersView();rerender();return true;}

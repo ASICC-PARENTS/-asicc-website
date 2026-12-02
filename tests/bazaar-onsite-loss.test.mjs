@@ -24,3 +24,10 @@ test('pickup shortage selection cannot exceed quantity left after handover',()=>
  const next=pickupNext(order,null,{...input,items:[{...input.items[0],shortageQty:1}]},'fixture','2026-12-01',fail);
  assert.equal(pickupOrderView(order,next).remaining,1);
 });
+test('onsite and loss controls are routed from both main screen and dialog',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const app=await readFile(new URL('../src/lib/bazaar/admin/app.js',import.meta.url),'utf8');
+ const screen=app.slice(app.indexOf('function handleScreenAction('),app.indexOf('function handleModalAction('));
+ assert.match(screen,/\['onsite-sale','hello-payout','loss-add','loss-void','loss-excel'\]\.includes\(action\)\)return handleModalAction/);
+ for(const key of ['onsite-sale','hello-payout','loss-add','loss-void','loss-excel'])assert.ok(app.slice(app.indexOf('function handleModalAction(')).includes("action==='"+key+"'"));
+});
