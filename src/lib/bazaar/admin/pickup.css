@@ -65,3 +65,5 @@
 .pickup-quantity-table td strong.done{background:#e4f3e7;color:#246a3c}
 .pickup-card-actions{display:flex;flex-direction:column;gap:7px;margin-top:8px}
 .pickup-card-actions .btn{min-height:44px;width:100%;white-space:normal}
+
+.pickup-quantity-table .shortage-qty{color:#9e3b2f;background:#fbe9e5;padding:3px 6px;border-radius:6px}

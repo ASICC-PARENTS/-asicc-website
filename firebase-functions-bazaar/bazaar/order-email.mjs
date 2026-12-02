@@ -122,8 +122,9 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const lang=order.lang==='fr'?'fr':'ko',t=(ko,fr)=>lang==='fr'?fr:ko;
   const eventName=t(event.nameKo,event.nameFr)||event.nameKo||event.nameFr||'';
   const [defaultTitle,introDefault,tone]=defaultMailCopy(type,lang);
-  const title=t(template.subjectKo,template.subjectFr)||(type==='partialRefund'&&!order.bankConfirmedAt&&(change.bankConfirmed===false||order.transferReportedAt)?t('주문 부분 취소 및 변경 안내','Annulation partielle et modification'):defaultTitle);
-  const intro=t(template.introKo,template.introFr)||introDefault;
+  const shortage=['partialRefund','refundRequest'].includes(type)&&change.pickupShortage===true;
+  const title=shortage?t('미수령 상품 환불 안내','Remboursement des articles non remis'):t(template.subjectKo,template.subjectFr)||(type==='partialRefund'&&!order.bankConfirmedAt&&(change.bankConfirmed===false||order.transferReportedAt)?t('주문 부분 취소 및 변경 안내','Annulation partielle et modification'):defaultTitle);
+  const intro=shortage?t('주문하셨으나 현장에서 전달되지 못한 상품의 환불을 안내드립니다. 주문 취소가 아닌 미수령 환불입니다.','Nous vous informons du remboursement des articles commandés mais non remis. Il ne s’agit pas d’une annulation de votre commande.'):t(template.introKo,template.introFr)||introDefault;
   const subject=(testMode?'[TEST] ':'')+'[ASICC] '+title+' · '+order.orderRef;
   const testNotice=testMode?t('ASICC 테스트 — 검수 주문이며 송금할 필요가 없습니다.',
     'TEST ASICC — Commande de test. Aucun virement n’est nécessaire.'):'';
@@ -160,7 +161,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const choice=field=>!notice||template.fields?.includes(field);
   const items=order.items||[];
   const productName=item=>t(item.titleKo||item.titleFr,item.titleFr||item.titleKo);
-  const amountTitle=t('총 주문 금액','Total de la commande');
+  const amountTitle=shortage?t('정산 대상 금액','Montant facturé'):t('총 주문 금액','Total de la commande');
   const paymentTitle=t('송금 정보','Coordonnées bancaires');
   const pickupTitle=t('상품 수령 안내','Retrait de la commande');
   const deadlineTitle=t('송금 마감','Date limite de virement');
@@ -198,6 +199,11 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
       (state?`<p class="mail-copy" style="margin:8px 0 0;color:${palette[tone]};font-size:12px;font-weight:700;">${html(state)}</p>`:''))));
     plain.push('',labels[0]+': '+order.orderRef,labels[1]+': '+order.name,...(state?[state]:[]));
   }
+  if(['partialRefund','refundRequest'].includes(type)&&change.shortageItems?.length){
+    const missing=change.shortageItems,label=t('미수령 상품','Articles non remis');
+    body.push(section(label,productTable(missing,{name:t('상품명','Article'),qty:t('수량','Qté'),amount:t('금액','Montant')},productName)));
+    plain.push('',label,...missing.map(i=>'• '+productName(i)+' × '+i.qty+' = '+eur(i.priceCents*i.qty)));
+  }
   if(['partialRefund','refundRequest'].includes(type)&&change.canceledItems?.length){
     const canceled=change.canceledItems;
     const label=t('취소된 상품','Articles annulés');
@@ -205,7 +211,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
     plain.push('',label,...canceled.map(i=>'• '+productName(i)+' × '+i.qty+' = '+eur(i.priceCents*i.qty)));
   }
   if(choice('items')||choice('total')){
-    const label=['partialRefund','refundRequest'].includes(type)?t('변경된 주문내역','Commande mise à jour'):type==='cancel'||type==='bulkCancel'?t('취소된 주문 내역','Articles annulés'):t('주문 내역','Votre commande');
+    const label=shortage?t('정산 대상 상품','Articles facturés'):['partialRefund','refundRequest'].includes(type)?t('변경된 주문내역','Commande mise à jour'):type==='cancel'||type==='bulkCancel'?t('취소된 주문 내역','Articles annulés'):t('주문 내역','Votre commande');
     const list=choice('items')&&items.length?productTable(items,{name:t('상품명','Article'),qty:t('수량','Qté'),amount:t('금액','Montant')},productName):'';
     const total=choice('total')?panel(`<p class="mail-copy" style="margin:0;text-align:right;font-size:12px;line-height:1.45;">${html(amountTitle)}<br><strong class="mail-amount" style="${emphasis}">${html(eur(order.totalCents))}</strong></p>`):'';
     body.push(section(label,list+total));

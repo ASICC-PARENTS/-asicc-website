@@ -1,4 +1,4 @@
-import {partialRefundRequest,partialRefundRef,normalizeRefundAccount,publicRefundRequest,reservePartialRefund,reserveRegisteredPartialRefunds} from './partial-refunds.mjs';
+import {partialRefundRequest,partialRefundRef,partialRefundKey,normalizeRefundAccount,publicRefundRequest,reservePartialRefund,reserveRegisteredPartialRefunds} from './partial-refunds.mjs';
 import {orderPaymentSummary} from './order-payments.mjs';
 import {pickupAdmin,validatePickupShortage} from './pickup.mjs';
 import {pickupAccessAdmin,pickupGuestLogin,guestPickupAuthorization} from './pickup-access.mjs';
@@ -204,6 +204,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       ...paymentDetails(order),...pickupDetails(order),
       items: order.canceledAt?[]:order.items.map(publicItem),
       canceledItems:[...(order.canceledItems||[]),...(order.canceledAt?order.items:[])].map(publicItem),
+      shortageItems:(order.shortageItems||[]).map(publicItem),
       payment:orderPaymentSummary(order), name:order.name,createdAt:order.createdAt,
       modifiedAt:order.modifiedAt||null,eventNameKo:order.eventSnapshot?.nameKo||'',eventNameFr:order.eventSnapshot?.nameFr||'',
       refundReason:order.publicRefundReason||'',lastRefundAt:order.lastRefundAt||null,
@@ -875,6 +876,36 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(result.hasEmail)await deliver(`${result.id}_receipt`).catch(error=>console.error('Bazaar receipt delivery failed',error));
       return result;
     }
+    if(op==='reclassifyPickupShortage'){
+      const id=s(data.id),eventId=s(data.eventId),reason=s(data.reason).trim();
+      if(!/^[a-zA-Z0-9]{15,40}$/.test(id)||!validEventId(eventId)||data.confirm!==true||!reason||reason.length>500||!Number.isSafeInteger(data.revision))bad('정정할 주문과 사유를 확인해 주세요.');
+      const ref=orders.doc(id),key=partialRefundKey(id,data.revision),auditRef=ref.collection('corrections').doc(String(data.revision)),requestRef=partialRefundRef(ref,key),jobRef=outbox.doc(id+'_partialRefund-'+data.revision);
+      return db.runTransaction(async tx=>{
+        const [snapshot,auditSnap,requestSnap,ledger,pickup,job]=await Promise.all([tx.get(ref),tx.get(auditRef),tx.get(requestRef),tx.get(ref.collection('refunds').doc(key)),tx.get(db.collection('bazaarPickupRecords').doc(id)),tx.get(jobRef)]);
+        await requireOpenAccounting(tx,eventId);
+        const order=snapshot.data(),audit=auditSnap.data(),request=requestSnap.data(),record=pickup.data(),mail=job.data();
+        if(order?.eventId!==eventId||order.revision!==data.revision||order.canceledAt||order.shortageItems?.length||!audit?.pickupShortage||audit.shortageClassification||!record||record.revision!==data.pickupRevision||record.revision!==audit.pickupRevision||
+          !order.partialRefundIds?.includes(key)||request?.status!=='awaitingAccount'||request.account||ledger.exists||request.pickupShortage||order.reservedRefundCents>0||
+          !mail||mail.sentAt||mail.requestedAt||mail.attempts>0||mail.status==='sent'||mail.change?.requestId!==key)
+          throw new HttpsError('failed-precondition','미수령 정정 원본, 환불 요청 또는 발송 상태가 변경되었습니다. 확인이 필요합니다.');
+        const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+        const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+        const after=audit.after,before=audit.before;
+        if(!Array.isArray(before?.items)||!equal(after?.items,order.items)||after.totalCents!==order.totalCents||!equal(after.items.map(i=>[i.id,i.qty]),order.items.map(i=>[i.id,i.qty])))
+          throw new HttpsError('failed-precondition','이전 주문 정정과 현재 주문이 일치하지 않습니다.');
+        const removed=before.items.map(item=>({...item,qty:item.qty-(after.items.find(i=>i.id===item.id)?.qty||0)})).filter(item=>item.qty>0);
+        const canceled=order.canceledItems||[];
+        if(!removed.length||!equal(removed,request.items)||!equal(removed,canceled.slice(-removed.length))||removed.some(item=>(record.items.find(i=>i.id===item.id)?.qty||0)>(after.items.find(i=>i.id===item.id)?.qty||0))||
+          request.previousTotalCents!==before.totalCents||request.totalCents!==after.totalCents)
+          throw new HttpsError('failed-precondition','기존 미수령 수량과 환불 기록이 일치하지 않습니다.');
+        const at=now(),revision=order.revision+1,shortageItems=removed.map(item=>({...item,reason:audit.reason,revision:data.revision}));
+        tx.create(ref.collection('corrections').doc(String(revision)),{revision,at,by:req.auth.uid,reason,shortageClassification:true,reclassifiedFromRevision:data.revision,before:{items:order.items,totalCents:order.totalCents,canceledItems:canceled},after:{items:order.items,totalCents:order.totalCents,canceledItems:canceled.slice(0,-removed.length),shortageItems}});
+        tx.update(ref,{revision,modifiedAt:at,canceledItems:canceled.slice(0,-removed.length),shortageItems});
+        tx.update(requestRef,{pickupShortage:true,reason:audit.reason,classificationAt:at});
+        tx.update(jobRef,{change:{...mail.change,pickupShortage:true,shortageItems:removed,canceledItems:[]}});
+        return {revision,totalCents:order.totalCents,refundDueCents:orderPaymentSummary(order).refundDue,qty:removed.reduce((n,i)=>n+i.qty,0)};
+      });
+    }
     if(op==='orderCorrections'||op==='correctOrder'){
       const id=s(data.id),eventId=s(data.eventId);
       if(!/^[a-zA-Z0-9]{15,40}$/.test(id)||!validEventId(eventId))bad('주문 번호와 행사를 확인해 주세요.');
@@ -905,6 +936,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(order?.eventId!==eventId||order.canceledAt||revision!==data.revision)
           throw new HttpsError('failed-precondition','주문 상태가 변경됐습니다. 주문을 다시 확인해 주세요.');
         await requireOpenAccounting(tx,eventId);
+        if(!shortage&&order.shortageItems?.length)throw new HttpsError('failed-precondition','미수령 환불이 등록된 주문은 주문 수량을 변경할 수 없습니다.');
         if(shortage)validatePickupShortage(order,pickup.data(),data,quantities,(code,message)=>{throw new HttpsError(code,message);});
         if(order.items.some(item=>!quantities.has(item.id)))bad('기존 품목의 수량을 모두 지정해 주세요.');
         const previous=new Map(order.items.map(item=>[item.id,item]));
@@ -934,18 +966,18 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         for(const [product,delta] of stockChanges){
           if(delta>0||!order.bankConfirmedAt||data.restoreStock===true)tx.update(product,{soldQty:FieldValue.increment(delta)});
         }
-        const changed={revision:revision+1,at:now(),by:req.auth.uid,reason,...(shortage?{pickupRevision:data.pickupRevision,pickupShortage:true}:{}),
+        const changed={revision:revision+1,at:now(),by:req.auth.uid,reason,...(shortage?{pickupRevision:data.pickupRevision,pickupShortage:true,shortageClassification:true}:{}),
           before:{items:order.items,totalCents:order.totalCents},after:{items,totalCents}};
         tx.create(ref.collection('corrections').doc(String(changed.revision)),changed);
         const payment=orderPaymentSummary(order);
         const removed=order.items.map(item=>({...item,qty:item.qty-quantities.get(item.id)})).filter(item=>item.qty>0);
-        const partial=partialRefundRequest(order,{revision:changed.revision,at:changed.at,items,totalCents,removed});
+        const partial=partialRefundRequest(order,{revision:changed.revision,at:changed.at,items,totalCents,removed,pickupShortage:shortage,reason});
         if(partial)tx.create(partialRefundRef(ref,partial.id),partial);
-        tx.update(ref,{...(!items.length&&shortage?{canceledAt:changed.at,cancelReason:reason}:{}),...(partial?{partialRefundIds:[...(order.partialRefundIds||[]),partial.id]}:{}),items,totalCents,modifiedAt:changed.at,originalItems:order.originalItems||order.items,canceledItems:[...(order.canceledItems||[]),...removed],originalTotalCents:payment.original,depositedCents:payment.deposited,refundedCents:payment.refunded,revision:changed.revision,productHistoryIds:[...new Set([...(order.productHistoryIds||[]),...order.items.map(item=>item.id),...items.map(item=>item.id)])]});
+        tx.update(ref,{...(partial?{partialRefundIds:[...(order.partialRefundIds||[]),partial.id]}:{}),items,totalCents,modifiedAt:changed.at,originalItems:order.originalItems||order.items,...(shortage?{shortageItems:[...(order.shortageItems||[]),...removed.map(item=>({...item,reason,revision:changed.revision}))]}:{canceledItems:[...(order.canceledItems||[]),...removed]}),originalTotalCents:payment.original,depositedCents:payment.deposited,refundedCents:payment.refunded,revision:changed.revision,productHistoryIds:[...new Set([...(order.productHistoryIds||[]),...order.items.map(item=>item.id),...items.map(item=>item.id)])]});
         if(order.email){
           const fields={eventId,change:{items,totalCents,previousTotalCents:order.totalCents}};
           if(partial)await queue(tx,id,'partialRefund',{...fields,jobKey:'partialRefund-'+changed.revision,change:{...fields.change,
-            requestId:partial.id,canceledItems:partial.items,estimatedCents:partial.estimatedCents,bankConfirmed:!!order.bankConfirmedAt}});
+            requestId:partial.id,canceledItems:shortage?[]:partial.items,...(shortage?{pickupShortage:true,shortageItems:partial.items}:{}),estimatedCents:partial.estimatedCents,bankConfirmed:!!order.bankConfirmedAt}});
           else if(!shortage)await queue(tx,id,'orderChanged',{...fields,jobKey:'orderChanged-'+changed.revision});
           const due=orderPaymentSummary({...order,totalCents}).additionalDue;
           if(order.bankConfirmedAt&&due>0)await queue(tx,id,'additionalPayment',{...fields,jobKey:'additionalPayment-'+changed.revision,change:{items,totalCents,amountCents:due}});
@@ -1220,6 +1252,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         }
         await requireOpenAccounting(tx,eventId);
         if((order.revision||0)!==data.revision)throw new HttpsError('failed-precondition','주문이 수정되었습니다. 다시 불러와 주세요.');
+        if(order.shortageItems?.length&&['items','price'].includes(kind))bad('미수령 환불이 등록된 주문은 별도 상품 취소 또는 가격 정정을 등록할 수 없습니다.');
         if(order.canceledAt&&['items','price'].includes(kind))bad('이미 취소된 주문의 상품 또는 가격을 변경할 수 없습니다.');
         const previous=new Map(order.items.map(item=>[item.id,item])),canceled=[];
         for(const item of quantities){
@@ -1269,6 +1302,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         if(!order||order.eventId!==data.eventId)
           throw new HttpsError('failed-precondition','행사와 주문을 확인해 주세요.');
         if(order.canceledAt)return null;
+        if(order.shortageItems?.length)throw new HttpsError('failed-precondition','미수령 환불이 등록된 주문은 전체 취소할 수 없습니다.');
         await requireOpenAccounting(tx,order.eventId);
         const event=active.data(),reason=s(data.reason).trim();
         const canRestore=event?.eventId===order.eventId&&!locked(event)&&event.status==='published';

@@ -8,17 +8,20 @@ export function pickupOrderView(order,record){
   const initial=new Map((order.originalItems||order.items||[]).map(item=>[item.id,item]));
   const current=new Map((order.canceledAt?[]:order.items||[]).map(item=>[item.id,item]));
   const historical=new Map((order.canceledItems||[]).map(item=>[item.id,item]));
-  const ids=[...new Set([...current.keys(),...initial.keys(),...historical.keys(),...delivered.keys()])];
+  const shortages=new Map();
+  for(const item of order.shortageItems||[]){const old=shortages.get(item.id);shortages.set(item.id,{...item,qty:(old?.qty||0)+item.qty});}
+  const ids=[...new Set([...current.keys(),...initial.keys(),...historical.keys(),...shortages.keys(),...delivered.keys()])];
   const items=ids.map(id=>{
-    const item=current.get(id)||initial.get(id)||historical.get(id)||{titleKo:id};
-    return {id,titleKo:item.titleKo,titleFr:item.titleFr||item.titleKo,original:initial.get(id)?.qty||0,ordered:current.get(id)?.qty||0,delivered:delivered.get(id)||0};
+    const item=current.get(id)||initial.get(id)||historical.get(id)||shortages.get(id)||{titleKo:id};
+    return {id,titleKo:item.titleKo,titleFr:item.titleFr||item.titleKo,original:initial.get(id)?.qty||0,ordered:current.get(id)?.qty||0,requested:(current.get(id)?.qty||0)+(shortages.get(id)?.qty||0),shortage:shortages.get(id)?.qty||0,delivered:delivered.get(id)||0};
   });
   const eligible=pickupEligible(order);
   const remaining=items.reduce((sum,item)=>sum+Math.max(0,item.ordered-item.delivered),0);
+  const shortage=items.reduce((sum,item)=>sum+item.shortage,0);
   const received=items.reduce((sum,item)=>sum+item.delivered,0);
   const discrepancy=items.some(item=>item.delivered>item.ordered);
   const resolved=!!order.canceledAt&&!discrepancy;
-  return {id:order.id,ref:order.orderRef,name:order.name,phoneLast4:String(order.phone||'').replace(/\D/g,'').slice(-4),phone:String(order.phone||''),email:String(order.email||''),buyerNote:order.pickupNote||'',eligible,discrepancy,resolved,orderRevision:order.revision??0,revision:record?.revision??0,items,remaining,received,status:discrepancy||(!eligible&&!resolved)?'blocked':remaining===0?'complete':received?'partial':'pending',note:record?.note||'',followupDate:record?.followupDate||'',updatedAt:record?.updatedAt||null};
+  return {id:order.id,ref:order.orderRef,name:order.name,phoneLast4:String(order.phone||'').replace(/\D/g,'').slice(-4),phone:String(order.phone||''),email:String(order.email||''),buyerNote:order.pickupNote||'',eligible,discrepancy,resolved,orderRevision:order.revision??0,revision:record?.revision??0,items,remaining,received,shortage,status:discrepancy||(!eligible&&!resolved)?'blocked':remaining===0?'complete':received?'partial':'pending',note:record?.note||'',followupDate:record?.followupDate||'',updatedAt:record?.updatedAt||null};
 }
 export function pickupNext(order,old,input,actor,now,fail){
   const view=pickupOrderView(order,old);
@@ -53,13 +56,13 @@ export function pickupCorrection(order,old,input,actor,now,fail){
   return {eventId:order.eventId,orderId:order.id,revision:view.revision+1,orderRevision:view.orderRevision,items:view.items.map(item=>({id:item.id,qty:quantities.get(item.id)})),note:input.note.trim(),followupDate:input.followupDate,updatedAt:now,updatedBy:actor,correctionReason:reason};
 }
 
-// A shortage may remove only explicitly selected undelivered quantities from a saved pickup.
+// A non-delivery credit may remove only explicitly selected undelivered quantities from billable fulfillment. Keep shortageItems as distinct order history.
 export function validatePickupShortage(order,record,input,quantities,fail){
   const view=pickupOrderView(order,record);
   if(!record||!view.eligible||view.discrepancy||view.remaining<=0||input.pickupRevision!==view.revision||input.revision!==view.orderRevision)
     fail('failed-precondition','픽업 기록이 변경되었거나 미수령 수량이 없습니다. 다시 확인해 주세요.');
   if(input.restoreStock!==false||quantities.size!==(order.items||[]).length||order.items.some(item=>{const qty=quantities.get(item.id),line=view.items.find(row=>row.id===item.id);return !Number.isSafeInteger(qty)||qty<line.delivered||qty>line.ordered;})||!order.items.some(item=>quantities.get(item.id)<item.qty))
-    fail('invalid-argument','미수령 상품만 취소할 수 있습니다. 재고 복원은 허용되지 않습니다.');
+    fail('invalid-argument','실제 미수령 상품만 반환 대상으로 기록할 수 있습니다. 재고 복원은 허용되지 않습니다.');
   return view;
 }
 
@@ -73,7 +76,16 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
       const [active,archive,orderDocs,recordDocs]=await Promise.all([tx.get(eventRef),tx.get(archiveRef),tx.get(orders.where('eventId','==',eventId)),tx.get(records.where('eventId','==',eventId))]);
       ensureEvent(active,archive);
       const byId=new Map(recordDocs.docs.map(doc=>[doc.data().orderId,doc.data()]));
-      return {orders:orderDocs.docs.map(doc=>doc.data()).filter(order=>pickupEligible(order)||byId.has(order.id)).map(order=>pickupOrderView(order,byId.get(order.id)))};
+      const eligible=orderDocs.docs.map(doc=>doc.data()).filter(order=>pickupEligible(order)||byId.has(order.id));
+      const result=await Promise.all(eligible.map(async order=>{
+        const view=pickupOrderView(order,byId.get(order.id));
+        if(order.revision>0&&order.canceledItems?.length&&!order.shortageItems?.length&&!order.canceledAt){
+          const audit=(await tx.get(orders.doc(order.id).collection('corrections').doc(String(order.revision)))).data();
+          if(audit?.pickupShortage===true&&!audit.shortageClassification) view.legacyShortage=true;
+        }
+        return view;
+      }));
+      return {orders:result};
     },{readOnly:true});
   }
   if(!['pickupCommit','pickupCorrect'].includes(op)||data.confirm!==true||!Array.isArray(data.orders)||data.orders.length<1||data.orders.length>12)fail('invalid-argument','최종 전달 확인이 필요합니다.');

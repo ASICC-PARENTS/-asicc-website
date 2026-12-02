@@ -167,7 +167,7 @@ export function createMailAdmin(db,mail) {
         const template={...(policy.data()?.templates?.refundRequest||policy.data()?.templates?.partialRefund),...override};
         const payment=orderPaymentSummary(order);
         const change={requestId:refund.id,estimatedCents:refund.estimatedCents,previousTotalCents:refund.previousTotalCents,
-          canceledItems:refund.items,items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,depositedCents:payment.deposited,refundedCents:payment.refunded,reservedRefundCents:payment.reservedRefund,revision:refund.revision};
+          canceledItems:refund.shortageItems?.length?(order.canceledItems||[]):refund.items,...(refund.shortageItems?.length?{pickupShortage:refund.pickupShortage===true,shortageItems:refund.shortageItems}:{}),items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,depositedCents:payment.deposited,refundedCents:payment.refunded,reservedRefundCents:payment.reservedRefund,revision:refund.revision};
         const fingerprint=createHash('sha256').update(JSON.stringify([order.id,order.email,order.lang,order.name,change,template])).digest('hex');
         if(op==='mailRefundPreview'){
           const preview=message({...order,...change,id:'preview',buyerToken:'preview-only'},'refundRequest',order.eventSnapshot||{},template,change);

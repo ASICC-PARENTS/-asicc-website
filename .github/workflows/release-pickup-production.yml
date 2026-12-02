@@ -1,4 +1,4 @@
-name: Verify and release pickup corrections and shortage refunds
+name: Verify and release non-delivery refund separation
 on:
   pull_request:
     branches: [main]
