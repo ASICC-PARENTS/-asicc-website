@@ -51,8 +51,8 @@ function draw(r:any){
  const lines=(items:any[])=>items.map(i=>'<div class="buyer-line"><span>'+h(fr?i.titleFr:i.titleKo)+' × '+i.qty+'</span><strong>'+eFormat(i.qty*i.priceCents)+'</strong></div>').join('');
  summary.innerHTML='<p class="buyer-hint">'+t('주문번호','Référence')+' · <strong>'+h(r.orderRef)+'</strong></p>'+
  '<p class="buyer-status">'+h(status(r.status))+'</p>'+
- (r.items.length?'<h2>'+t('취소 상품','Articles annulés')+'</h2>'+lines(r.items):'')+
- '<h2 style="margin-top:22px">'+t('변경된 주문내역','Commande mise à jour')+'</h2>'+lines(r.currentItems)+
+ (r.items.length?'<h2>'+(r.pickupShortage?t('미수령 상품','Articles non remis'):t('환불 대상 상품','Articles concernés'))+'</h2>'+lines(r.items):'')+
+ '<h2 style="margin-top:22px">'+(r.pickupShortage?t('정산 대상 상품','Articles facturés'):t('변경된 주문내역','Commande mise à jour'))+'</h2>'+lines(r.currentItems)+
  '<div class="buyer-total"><span>'+t('현재 주문금액','Total actuel')+'</span><strong>'+eFormat(r.currentTotalCents)+'</strong></div>'+
  '<div class="buyer-guidance" style="margin-top:18px"><strong>'+t(r.amountCents===null?'예상 환불액':'확정 환불액',r.amountCents===null?'Remboursement estimé':'Remboursement confirmé')+' · '+eFormat(r.amountCents??r.estimatedCents)+'</strong><p>'+t('실제 입금 및 차액 확인 후 환불을 진행합니다.','Le remboursement intervient après vérification du virement et du solde.')+'</p></div>'+
  (r.accountRegistered?'<p class="buyer-hint">'+t('등록된 IBAN 끝 4자리','IBAN enregistré, 4 derniers caractères')+' · '+h(r.ibanLast4)+'</p>':'');

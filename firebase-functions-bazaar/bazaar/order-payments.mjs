@@ -9,6 +9,6 @@ export function orderPaymentSummary(order){
  const state=refundDue?'refund-due':additionalDue?(deposited?'additional-due':'unpaid'):
    refunded?(net===0?'refunded':'partially-refunded'):'paid';
  return {original,deposited,refunded,due,net,refundDue,additionalDue,state,
-  overpayment:order.canceledAt?0:Math.max(0,net-Math.max(original,due)),
+  overpayment:order.canceledAt?0:Math.max(0,net-Math.max(original,due+(order.shortageItems||[]).reduce((sum,item)=>sum+item.qty*item.priceCents,0))),
   settled:!order.canceledAt&&deposited>0&&additionalDue===0,reservedRefund:order.reservedRefundCents||0};
 }

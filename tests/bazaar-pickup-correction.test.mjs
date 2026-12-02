@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pickupOrderView,pickupNext,pickupCorrection,validatePickupShortage} from '../firebase-functions-bazaar/bazaar/pickup.mjs';
-import {balanceRefundRequest,partialRefundRequest} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
+import {balanceRefundRequest,partialRefundRequest,partialRefundKey} from '../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
 const at='2026-12-01T16:30:00Z';
 const items=[{id:'dumplings',titleKo:'왕교자',titleFr:'Raviolis',qty:3,priceCents:500},{id:'rolls',titleKo:'김말이튀김',titleFr:'Rouleaux',qty:2,priceCents:400}];
 const order={id:'syntheticOrder00001',eventId:'synthetic-bazaar',orderRef:'BZTEST0001',name:'Fixture',email:'fixture@example.test',items,originalItems:items,bankConfirmedAt:at,totalCents:2300,depositedCents:2300,revision:0};
@@ -24,7 +24,7 @@ test('correction validates stale revisions, reason, bounds and each confirmation
   assert.throws(()=>pickupCorrection(order,record,bad,'admin',at,fail));
  assert.throws(()=>pickupCorrection(order,null,input,'admin',at,fail));
 });
-test('shortage cancellation checks selected quantities against the saved undelivered quantities and cannot restore stock',()=>{
+test('non-delivery credit checks selected quantities against the saved undelivered quantities and cannot restore stock',()=>{
  const picked=pickupCorrection(order,record,input,'admin',at,fail),next=new Map([['dumplings',1],['rolls',1]]);
  const args={pickupRevision:2,revision:0,restoreStock:false};
  assert.equal(validatePickupShortage(order,picked,args,next,fail).remaining,3);
@@ -90,16 +90,53 @@ test('pickup shortage transaction retains inventory, settled payment, initial or
  const updated=values.get(orderPath);assert.equal(updated.depositedCents,2300);assert.equal(updated.refundedCents,0);assert.deepEqual(updated.originalItems,items);
  assert.deepEqual(values.get(pickupPath),picked);assert.equal(values.get(productPath+'dumplings').soldQty,3);
  assert.equal(pickupOrderView(updated,picked).status,'complete');
- const audit=values.get(orderPath+'/corrections/1');assert.equal(audit.pickupRevision,2);assert.equal(audit.pickupShortage,true);assert.equal(audit.reason,'Stock shortage');
+ assert.equal(updated.canceledItems?.length||0,0);
+ assert.deepEqual(updated.shortageItems.map(i=>[i.id,i.qty]),[['dumplings',2],['rolls',1]]);
+ const view=pickupOrderView(updated,picked);
+ assert.equal(view.shortage,3); assert.equal(view.remaining,0); assert.equal(view.received,2);
+ assert.deepEqual(view.items.map(i=>[i.requested,i.delivered,i.shortage]),[[3,1,2],[2,1,1]]);
+ assert.equal(values.get(orderPath+'/partialRefundRequests/'+partialRefundKey(order.id,1)).pickupShortage,true);
+ const audit=values.get(orderPath+'/corrections/1');assert.equal(audit.pickupRevision,2);assert.equal(audit.pickupShortage,true);assert.equal(audit.shortageClassification,true);assert.equal(audit.reason,'Stock shortage');
  const job=values.get('bazaarOutbox/'+order.id+'_partialRefund-1');assert.equal(job.type,'partialRefund');assert.equal(job.change.estimatedCents,1400);assert.equal(deliveries,0);
  assert.equal([...values.keys()].filter(k=>k.startsWith('bazaarOutbox/')).length,1);
  await assert.rejects(admin(),{code:'failed-precondition'});
- // No delivered items: full cancellation is also retained for the manual RIB candidate.
+ // Legacy case: only reclassify the audited shortage, not other actual cancellations or the amount.
+ const legacyOrder={...updated,canceledItems:updated.shortageItems.map(({reason,revision,...item})=>item)};
+ delete legacyOrder.shortageItems;
+ const legacyAudit={...audit};delete legacyAudit.shortageClassification;
+ const key=partialRefundKey(order.id,1),reqPath=orderPath+'/partialRefundRequests/'+key,jobPath='bazaarOutbox/'+order.id+'_partialRefund-1';
+ const legacyRequest={...values.get(reqPath)};delete legacyRequest.pickupShortage;delete legacyRequest.reason;
+ values.set(orderPath,legacyOrder);values.set(orderPath+'/corrections/1',legacyAudit);values.set(reqPath,legacyRequest);
+ const legacyJob=structuredClone(job);delete legacyJob.change.pickupShortage;delete legacyJob.change.shortageItems;legacyJob.change.canceledItems=legacyRequest.items;values.set(jobPath,legacyJob);
+ const classify=(extra={})=>admin({op:'reclassifyPickupShortage',revision:1,pickupRevision:2,reason:'Correct non-delivery classification',...extra});
+ await assert.rejects(classify({pickupRevision:1}),{code:'failed-precondition'});
+ await classify();const migrated=values.get(orderPath);
+ assert.equal(migrated.revision,2);assert.equal(migrated.totalCents,900);assert.equal(migrated.depositedCents,2300);assert.deepEqual(migrated.items,legacyOrder.items);
+ assert.equal(migrated.canceledItems.length,0);assert.equal(migrated.shortageItems.reduce((n,i)=>n+i.qty,0),3);
+ assert.deepEqual(migrated.partialRefundIds,legacyOrder.partialRefundIds);
+ assert.equal(values.get(reqPath).estimatedCents,1400);assert.equal(values.get(reqPath).pickupShortage,true);
+ assert.equal(values.get(jobPath).change.pickupShortage,true);assert.equal(values.get(jobPath).change.canceledItems.length,0);
+ assert.deepEqual(values.get(pickupPath),picked);await assert.rejects(classify(),{code:'failed-precondition'});
+ assert.equal(deliveries,0);
+ // Full non-delivery is not a cancellation; all requested items remain visible.
  values.set(orderPath,order);values.set(pickupPath,{...picked,items:items.map(i=>({id:i.id,qty:0}))});
  const full=await admin({items:items.map(i=>({id:i.id,qty:0}))});
  assert.equal(full.totalCents,0);assert.equal(full.refundDueCents,2300);
  const canceled=values.get(orderPath);
- assert.equal(pickupOrderView(canceled,values.get(pickupPath)).resolved,true);
+ assert.equal(pickupOrderView(canceled,values.get(pickupPath)).resolved,false);
+ assert.equal(pickupOrderView(canceled,values.get(pickupPath)).shortage,5);assert.equal(canceled.canceledAt,undefined);
  assert.deepEqual(canceled.originalItems,items);assert.equal(balanceRefundRequest(canceled,at).estimatedCents,2300);
  assert.equal(deliveries,0);
+});
+
+import {renderOrderEmail} from '../firebase-functions-bazaar/bazaar/order-email.mjs';
+import {orderPaymentSummary} from '../firebase-functions-bazaar/bazaar/order-payments.mjs';
+test('non-delivery credit is not an overpayment and customer notice identifies the non-delivered items',()=>{
+ const shortageItems=[{...items[0],qty:2},{...items[1],qty:1}];
+ const changed={...order,originalTotalCents:1900,totalCents:900,items:items.map(i=>({...i,qty:1})),shortageItems,buyerToken:'test-token'};
+ const p=orderPaymentSummary(changed);assert.equal(p.refundDue,1400);assert.equal(p.overpayment,0);
+ const notice=renderOrderEmail({order:changed,type:'partialRefund',site:'https://test.example.test',change:{pickupShortage:true,shortageItems,canceledItems:[],requestId:'test',estimatedCents:1400,bankConfirmed:true}});
+ assert.match(notice.subject,/미수령 상품 환불/);assert.match(notice.text,/미수령 상품/);assert.doesNotMatch(notice.text,/취소된 상품/);
+ const french=renderOrderEmail({order:{...changed,lang:'fr'},type:'refundRequest',site:'https://test.example.test',change:{pickupShortage:true,shortageItems,canceledItems:[],requestId:'test',estimatedCents:1400,bankConfirmed:true}});
+ assert.match(french.subject,/articles non remis/);assert.doesNotMatch(french.text,/Articles annulés/);
 });

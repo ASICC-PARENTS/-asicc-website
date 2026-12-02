@@ -151,12 +151,12 @@ test('order Excel includes per-order active and canceled items with quantities i
   const get=(fr,status)=>{let result;Function('language','fr','filteredOrders','orderWorkbook',source+';exportOrderList()')((ko,french)=>fr?french:ko,fr,()=>[{...order,status}],(...args)=>result=args);return result;};
   const [,headers,rows,widths]=get(false,'confirmed');
   assert.equal(headers[2],'상품 주문내역');assert.equal(headers[3],'취소 상품내역');
-  assert.deepEqual(rows[0].slice(0,7),['BZTEST','Test','불고기 소스 2kg × 2','총각김치 × 1',3,2,1]);
-  assert.equal(rows[0].length,headers.length);assert.equal(rows[0][7],30);assert.equal(rows[0][8],20);assert.ok(widths[2]>40);
+  assert.deepEqual(rows[0].slice(0,9),['BZTEST','Test','불고기 소스 2kg × 2','총각김치 × 1','',3,2,1,0]);
+  assert.equal(rows[0].length,headers.length);assert.equal(rows[0][9],30);assert.equal(rows[0][10],20);assert.ok(widths[2]>40);
   assert.equal(get(true,'confirmed')[2][0][2],'Sauce bulgogi 2 kg × 2');
   assert.equal(get(true,'confirmed')[2][0][3],'Kimchi de radis × 1');
   assert.equal(get(false,'canceled')[2][0][2],'');
-  assert.equal(get(false,'canceled')[2][0][5],0);
+  assert.equal(get(false,'canceled')[2][0][6],0);
 });
 
 

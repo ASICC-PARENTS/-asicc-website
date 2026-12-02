@@ -166,9 +166,11 @@ function itemsSection(){
       <strong>${eFormat(item.qty*item.priceCents)}</strong></div>`;
   };
   const canceledLines=(order.canceledItems||[]).map((item:any)=>line(item,true)).join('');
+  const shortageLines=(order.shortageItems||[]).map((item:any)=>line(item)).join('');
   return `<section class="buyer-section"><h2>${t('주문 내역','Articles commandés')}</h2>
     ${order.items.map((item:any)=>line(item)).join('')||`<p>${t('수령할 상품이 없습니다.','Aucun article à retirer.')}</p>`}
     <div class="buyer-total"><span>${t('총 주문 금액','Total de la commande')}</span><strong>${eFormat(order.payment?.due??order.totalCents)}</strong></div>
+    ${shortageLines?`<h3 class="buyer-subtitle">${t('미수령 상품 · 환불 대상','Articles non remis · à rembourser')}</h3>${shortageLines}` : ''}
     ${canceledLines?`<h3 class="buyer-subtitle">${t('취소된 상품','Articles annulés')}</h3>${canceledLines}`:''}</section>`;
 }
 function paymentHistory(){
