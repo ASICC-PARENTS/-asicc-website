@@ -136,3 +136,17 @@ tr.row-drop-after td{box-shadow:inset 0 -3px #286197}
   #event-mail-settings :is(.mail-order-head,.manual-order-list .modal-row){grid-template-columns:16px minmax(73px,1fr) minmax(0,1.2fr) minmax(60px,.85fr);gap:5px;padding:8px 6px;font-size:11px}
   #event-mail-settings .mail-order-status{font-size:10px;padding:3px 4px}
 }
+
+/* Review choices are kept visible and actionable on phones. */
+.refund-candidate-table table{min-width:540px;table-layout:auto;font-size:13px}
+.refund-candidate-table th,.refund-candidate-table td{white-space:normal;overflow-wrap:anywhere}
+.refund-candidate-table :is(th,td):first-child{position:sticky;left:0;min-width:116px;z-index:2;background:#fff}
+.refund-candidate-table th:first-child{z-index:4;background:#f2eae8}
+.refund-select-order{font-size:14px;min-height:38px;text-decoration:underline}
+.refund-select-order[aria-pressed=true]{background:var(--wine);color:#fff}
+.refund-review{border:2px solid #c9a6b1;margin:16px 0}
+.refund-review .form-grid{margin:14px 0}
+.refund-review [hidden]{display:none!important}
+.refund-review .actions{margin-top:14px}
+.refund-review #review-internal-fields label{line-height:1.55}
+@media(max-width:600px){.refund-review .actions .btn{flex:1;white-space:normal;min-height:44px}}

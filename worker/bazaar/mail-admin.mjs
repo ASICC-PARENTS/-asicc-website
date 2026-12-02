@@ -136,11 +136,18 @@ export function createMailAdmin(db,mail) {
       const candidate=async (tx,doc)=>{
         const order=doc.data();
         if(order?.eventId!==eventId)return null;
-        const refund=balanceRefundRequest(order,now());
+        let refund=balanceRefundRequest(order,now());
         if(!refund)return null;
         const refs=(order.partialRefundIds||[]).map(key=>partialRefundRef(doc.ref,key));
         const requests=await Promise.all(refs.map(ref=>tx.get(ref)));
         if(requests.some(r=>r.data()?.status==='registered'&&r.data()?.account))return null;
+        const drafts=requests.map(r=>r.data()).filter(r=>r?.resolution?.status==='draft');
+        if(drafts.length){
+          const draft=drafts[0];
+          if(drafts.length!==1||draft.resolution.disposition!=='refund'||draft.account||draft.estimatedCents!==refund.estimatedCents)return null;
+          // Reuse the reviewed request so receiving the RIB cannot overwrite a draft or generate a competing request.
+          refund={...refund,id:draft.id};
+        }
         const jobId=order.id+'_refundRequest-'+refund.id;
         const job=await tx.get(outbox.doc(jobId));
         const existing=requests.find(r=>r.id===refund.id)?.data();
@@ -177,7 +184,7 @@ export function createMailAdmin(db,mail) {
         if(job.exists)return {jobId,status:job.data().status,existing:true};
         if(!mail.canSend()||typeof message!=='function')throw conflict('현재 이메일 발송 서버를 사용할 수 없습니다.');
         // Supersede only unregistered older links; never alter financial ledger or registered RIBs.
-        for(const previous of requests)if(previous.id!==refund.id&&previous.data()?.status==='awaitingAccount'&&!previous.data()?.account)tx.update(previous.ref,{status:'superseded'});
+        for(const previous of requests)if(previous.id!==refund.id&&previous.data()?.status==='awaitingAccount'&&!previous.data()?.account&&!previous.data()?.resolution)tx.update(previous.ref,{status:'superseded'});
         if(!existing){
           tx.create(partialRefundRef(doc.ref,refund.id),refund);
           tx.update(doc.ref,{partialRefundIds:[...new Set([...(order.partialRefundIds||[]),refund.id])]});

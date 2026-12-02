@@ -261,15 +261,27 @@ test('publishing, closing and changing the next event preserve historical produc
   await admin('correctOrder',{...change,revision:0,items:[{id:original.id,qty:1}]});
   const paymentFields={id:paidChange.id,eventId:second.id,reason:'Synthetic bank record'};
   const refund={...paymentFields,requestId:id(),type:'refund',amountCents:700};
-  assert.equal((await admin('recordOrderPayment',refund)).payment.refunded,700);
-  assert.equal((await admin('recordOrderPayment',refund)).payment.refunded,700);
+  await assert.rejects(admin('recordOrderPayment',refund),{code:'failed-precondition'});
+  const approveAndFinish=async amount=>{
+    const candidates=(await admin('eventPartialRefunds',{eventId:second.id,ids:[paidChange.id]})).requests;
+    const candidate=candidates.find(row=>row.canReview&&row.availableCents===amount);
+    assert.ok(candidate);
+    await admin('resolveRefundRequest',{...paymentFields,requestId:candidate.id,orderRevision:candidate.orderRevision,reviewRevision:candidate.reviewRevision,
+      amountCents:amount,action:'approve',disposition:'refund',method:'cash',operator:'Fixture operator',confirm:true});
+    const ledger=(await admin('eventRefunds',{eventId:second.id,ids:[paidChange.id]})).refunds;
+    const pending=ledger.find(row=>row.status==='pending');
+    const finish={...paymentFields,requestId:pending.id,completedAt:future(-1000),operator:'Fixture operator',confirm:true};
+    const finalized=await admin('finishRefund',finish);
+    assert.equal((await admin('finishRefund',finish)).payment.refunded,finalized.payment.refunded);
+    return finalized.payment;
+  };
+  assert.equal((await approveAndFinish(700)).refunded,700);
   await admin('correctOrder',{...change,revision:1,items:[{id:original.id,qty:2}]});
   const deposit={...paymentFields,requestId:id(),type:'deposit',amountCents:700};
   assert.equal((await admin('recordOrderPayment',deposit)).payment.additionalDue,0);
   await admin('cancelOrder',change);
   await admin('cancelOrder',change);
-  const finalRefund={...paymentFields,requestId:id(),type:'refund',amountCents:1400};
-  assert.equal((await admin('recordOrderPayment',finalRefund)).payment.state,'refunded');
+  assert.equal((await approveAndFinish(1400)).state,'refunded');
   const recorded=(await admin('orderPayments',paymentFields)).records;
   assert.equal(recorded.filter(row=>!row.initial).length,3);
   assert.equal(recorded.find(row=>row.initial).amountCents,paidChange.totalCents);
@@ -483,4 +495,51 @@ test('November cutoffs apply the earlier Paris deadline to both customer emails'
   assert.equal(formatParisPaymentDeadline(event.transferCutoff,'fr'),'Vendredi 27 novembre 2026 à 22h00 (heure de Paris)');
   assert.equal(formatParisPaymentDeadline(event.transferCutoff,'ko'),'2026년 11월 27일 (금) 22:00 (파리 현지 시간)');
   assert.match(formatParisPaymentDeadline('2026-07-20T15:45:00Z','fr'),/17h45/);
+});
+
+test('approval-gated refund review uses real isolated Firestore transactions and separate internal accounting', {timeout:30000}, async t=>{
+  const projectId='demo-asicc-refund-review-'+id().slice(0,8),eventId='bazaar-review-fixture';
+  const db=createFirestore({projectId,token:()=> 'owner',emulator:loopback});
+  t.after(async()=>assert.ok((await fetch(loopback+'/emulator/v1/projects/'+projectId+'/databases/(default)/documents',{method:'DELETE'})).ok));
+  const service=createBazaar({db,FieldValue,siteUrl:()=>site,sendQueuedMail:async()=>false});
+  const uid='refund-review-admin';
+  await db.doc('members/'+uid).set({role:'admin',status:'approved'});
+  const admin=(op,data={})=>service.bazaarAdmin({auth:{uid,token:{email_verified:true}},data:{op,eventId,...data}});
+  const make=async label=>{
+    const key=id();
+    await db.doc('bazaarOrders/'+key).set({id:key,eventId,orderRef:label,name:'Fixture',email:'fixture@example.test',buyerToken:id()+id(),
+      bankConfirmedAt:future(-1000),depositedCents:3000,totalCents:2000,originalTotalCents:3000,refundedCents:0,revision:0,
+      items:[{id:'rice',titleKo:'쌀',titleFr:'Riz',qty:1,priceCents:2000}],
+      shortageItems:[{id:'hotdog',titleKo:'핫도그',titleFr:'Hot-dog',qty:2,priceCents:500}]});
+    return key;
+  };
+  const cash=await make('BZTESTCASH'),internal=await make('BZTESTINT'),ids=[cash,internal];
+  const get=async()=> (await admin('eventPartialRefunds',{ids})).requests;
+  const ledger=async()=> (await admin('eventRefunds',{ids})).refunds;
+  const decide=(row,options)=>admin('resolveRefundRequest',{id:row.orderId,requestId:row.id,orderRevision:row.orderRevision,
+    reviewRevision:row.reviewRevision,amountCents:row.availableCents,operator:'Fixture',reason:'Inventory shortage',confirm:true,...options});
+  const rows=await get();
+  assert.equal(rows.length,2);assert.equal((await ledger()).length,0);
+  const a=rows.find(row=>row.orderId===cash),b=rows.find(row=>row.orderId===internal);
+  await decide(a,{action:'draft',disposition:'refund',method:'cash'});
+  assert.equal((await ledger()).length,0);
+  const reviewed=(await get()).find(row=>row.orderId===cash);
+  const pending=await decide(reviewed,{action:'approve',disposition:'refund',method:'cash'});
+  assert.equal(pending.payment.refunded,0);assert.equal(pending.payment.reservedRefund,1000);
+  assert.equal((await ledger()).length,1);assert.equal((await ledger())[0].orderId,cash);
+  const resolved=await decide(b,{action:'approve',disposition:'replacement',consent:true,fulfilled:true,
+    evidence:'Fixture customer consent',replacement:'1 substitute item, agreed EUR 10'});
+  assert.equal(resolved.payment.internalResolved,1000);assert.equal(resolved.payment.refundDue,0);assert.equal(resolved.payment.refunded,0);
+  assert.equal((await ledger()).length,1);
+  const closed=(await get()).find(row=>row.orderId===internal);
+  assert.equal(closed.status,'internal');assert.equal(closed.canReview,false);
+  await decide(closed,{action:'reopen'});
+  assert.equal((await get()).find(row=>row.orderId===internal).availableCents,1000);
+  const refund=(await ledger())[0];
+  const voided=await admin('voidRefund',{id:cash,requestId:refund.id,confirm:true,reason:'Fixture re-review',restoreOrder:false});
+  assert.equal(voided.payment.reservedRefund,0);
+  const reopened=(await get()).find(row=>row.orderId===cash);assert.equal(reopened.canReview,true);
+  await decide(reopened,{action:'approve',disposition:'refund',method:'cash'});
+  const records=await ledger();assert.equal(records.length,2);
+  assert.equal(records.filter(row=>row.status==='pending').length,1);
 });

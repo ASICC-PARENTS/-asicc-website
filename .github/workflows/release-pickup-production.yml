@@ -1,4 +1,4 @@
-name: Verify and release non-delivery refund separation
+name: Verify and release approval-gated refund resolutions
 on:
   pull_request:
     branches: [main]

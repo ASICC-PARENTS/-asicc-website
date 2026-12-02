@@ -45,9 +45,14 @@ test('reported partial cancellation requires explicit acknowledgement and preser
  assert.equal(values.get(orderPath).reservedRefundCents,undefined);
  assert.equal(values.has(orderPath+'/refunds/'+requestId),false);
  const result2=await admin({op:'bankConfirm',requestId:'c'.repeat(32),amountCents:3300});
- assert.equal(result2.payment.refundDue,1000);assert.equal(result2.payment.reservedRefund,1000);
+ assert.equal(result2.payment.refundDue,1000);assert.equal(result2.payment.reservedRefund,0);
+ assert.equal(values.has(orderPath+'/refunds/'+requestId),false);
+ assert.equal((await buyer('refundAccountView')).request.status,'awaitingBalance');
+ const req=values.get(orderPath+'/partialRefundRequests/'+requestId);
+ const decision={op:'resolveRefundRequest',requestId,orderRevision:updated.revision,reviewRevision:req.reviewRevision||0,action:'approve',disposition:'refund',method:'bank',amountCents:1000,reason:'Confirmed refund',operator:'Synthetic admin'};
+ const approved=await admin(decision);
+ assert.equal(approved.payment.reservedRefund,1000);assert.equal(approved.payment.refunded,0);
  const refund=values.get(orderPath+'/refunds/'+requestId);assert.equal(refund.status,'pending');assert.equal(refund.amountCents,1000);assert.equal(refund.iban,valid.iban);
- assert.equal(values.get(orderPath).refundedCents,0);
  assert.equal((await buyer('refundAccountView')).request.status,'pending');
  await assert.rejects(buyer('refundAccountSubmit',valid),{code:'failed-precondition'});
  assert.equal((await admin({op:'bankConfirm',requestId:'c'.repeat(32),amountCents:3300})).payment.reservedRefund,1000);

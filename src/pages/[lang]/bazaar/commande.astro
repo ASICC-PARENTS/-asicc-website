@@ -184,6 +184,7 @@ function paymentHistory(){
     [t('미등록 반환 필요액','Remboursement à enregistrer'),Math.max(0,payment.refundDue-payment.reservedRefund)],
     [t('실제 환불액','Montant remboursé'),payment.refunded],
     [t('실제 순입금액','Montant net reçu'),payment.net],
+    ...(payment.internalResolved?[[t('고객 동의 내부처리액','Règlements internes consentis'),payment.internalResolved] as const]:[]),
     [t('추가 입금 필요 금액','Complément à verser'),order.bankConfirmedAt?payment.additionalDue:0],
   ] as const;
   return `<section class="buyer-section"><h2>${t('결제 현황','Suivi du paiement')}</h2>
