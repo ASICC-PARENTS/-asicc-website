@@ -1,5 +1,5 @@
 ---
-title: "Rentrée 2027–2028 : candidatures en section internationale coréenne au collège Les Bruyères"
+title: "Rentrée 2027–2028 : candidatures en section internationale coréenne au collège Les Bruyères (dossier à retourner avant le 5 mars 2027)"
 date: 2026-12-03
 category: notice
 summary: "Consultez le dossier officiel de candidature publié par l’académie de Versailles."
