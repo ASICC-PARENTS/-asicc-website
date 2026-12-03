@@ -35,7 +35,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
           const d = new Date(e.date);
           return (
             <article class="card event">
-              <div class="datebox"><b>{d.getDate()}</b><span>{d.toLocaleDateString(loc, { weekday: 'short' })}</span></div>
+              <div class="datebox">{e.monthOnly ? <span>{d.toLocaleDateString(loc, { month: 'short' })}</span> : <><b>{d.getDate()}</b><span>{d.toLocaleDateString(loc, { weekday: 'short' })}</span></>}</div>
               <div class="info">
                 <div class="row gap-8"><span class={`pill ${KIND[e.kind].pill}`}>{KIND[e.kind][lang]}</span>{e.tentative && <span class="pill pill-warn">{pageText(lang, 'item_006')}</span>}</div>
                 <h3 class="h3" style="font-size:17px">{e.path ? <a href={href(lang, e.path)}>{L(lang, e.title)}</a> : L(lang, e.title)}</h3>

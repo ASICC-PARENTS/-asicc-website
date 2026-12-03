@@ -76,7 +76,7 @@ const pageText = (lang: 'ko' | 'fr', key: keyof typeof pageCopy) => pageCopy[key
           const d = new Date(e.date);
           return (
             <li class="ev">
-              <span class="datebox sm"><b>{d.getDate()}</b><span>{d.toLocaleDateString(loc, { month: 'short' })}</span></span>
+              <span class="datebox sm">{e.monthOnly ? <span>{d.toLocaleDateString(loc, { month: 'short' })}</span> : <><b>{d.getDate()}</b><span>{d.toLocaleDateString(loc, { month: 'short' })}</span></>}</span>
               <span class="stack" style="gap:2px"><b>{e.path ? <a href={href(lang, e.path)} style="display:inline;padding:0;text-decoration:underline;text-underline-offset:3px">{L(lang, e.title)}</a> : L(lang, e.title)}</b><span class="tiny">{L(lang, e.place)}{e.time && L(lang, e.time) && <> · {L(lang, e.time)}</>}{e.tentative && <> · {pageText(lang, 'item_009')}</>}</span></span>
             </li>
           );

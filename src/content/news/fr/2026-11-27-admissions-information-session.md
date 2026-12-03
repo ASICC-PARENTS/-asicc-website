@@ -12,7 +12,9 @@ Chers parents,
 
 L’ASICC, association des parents d’élèves de la section internationale coréenne à Courbevoie, organise une réunion d’information en ligne à destination des familles intéressées par cette section, qui permet aux élèves de découvrir la langue et la culture coréennes dans le cadre de l’enseignement public français.
 
-Les candidatures pour la **rentrée 2027–2028 en maternelle et en élémentaire** sont actuellement ouvertes. La date limite de dépôt des candidatures est fixée au **vendredi 18 décembre 2026**.
+Les candidatures pour la **rentrée 2027–2028 en maternelle et en élémentaire** sont actuellement ouvertes. Pour les familles résidant en Île-de-France, la date limite de dépôt en maternelle et en élémentaire est le **vendredi 18 décembre 2026**.
+
+Pour le collège, consultez le [dossier officiel de candidature](../2026-12-03-college-les-bruyeres-admissions-2027/).
 
 Cette réunion a pour objectif de présenter le fonctionnement, les enseignements et les modalités d’admission de la section internationale coréenne **en maternelle, en élémentaire et au collège**, et d’accompagner les parents qui envisagent d’y inscrire leur enfant.
 
