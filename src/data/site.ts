@@ -30,10 +30,12 @@ export const FAQ = admissions.FAQ.map((entry) => ({
   a: { ko: entry.a.ko.replaceAll('{{contact_email}}', cmsCopy.contact_email),
        fr: entry.a.fr.replaceAll('{{contact_email}}', cmsCopy.contact_email) },
 }));
-export type SiteEvent = { date: string; time?: T; title: T; place: T; kind: 'school' | 'asso' | 'info'; desc?: T; tentative?: boolean; path?: string };
-type CmsEvent = { date: string; title_ko: string; title_fr: string; place_ko: string; place_fr: string; kind: SiteEvent["kind"]; tentative?: boolean; time_ko?: string; time_fr?: string; desc_ko?: string; desc_fr?: string; path?: string };
+// Month-only events use the month end as their sort and expiry date, not as a published day.
+export type SiteEvent = { date: string; monthOnly?: boolean; time?: T; title: T; place: T; kind: 'school' | 'asso' | 'info'; desc?: T; tentative?: boolean; path?: string };
+type CmsEvent = { date: string; monthOnly?: boolean; title_ko: string; title_fr: string; place_ko: string; place_fr: string; kind: SiteEvent["kind"]; tentative?: boolean; time_ko?: string; time_fr?: string; desc_ko?: string; desc_fr?: string; path?: string };
 export const EVENTS: SiteEvent[] = (cmsEvents as CmsEvent[]).map((e) => ({
   date: e.date,
+  monthOnly: e.monthOnly,
   title: { ko: e.title_ko, fr: e.title_fr },
   place: { ko: e.place_ko, fr: e.place_fr },
   kind: e.kind as SiteEvent['kind'],
