@@ -1,5 +1,5 @@
 ---
-title: "2027–2028학년도 Les Bruyères 중학교 한국어 국제섹션 지원 안내"
+title: "2027–2028학년도 Les Bruyères 중학교 한국어 국제섹션 지원 안내 (3/5 전 서류 제출)"
 date: 2026-12-03
 category: notice
 summary: "베르사유 교육청의 공식 중학교 지원서를 확인하세요."
