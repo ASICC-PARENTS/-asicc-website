@@ -1,3 +1,4 @@
+import {readReplacementStock,normalizeReplacement,replacementText,reserveReplacement,approveReplacement,writeReplacementFinancial} from './replacement-stock.mjs';
 import {createHash} from 'node:crypto';
 import {orderPaymentSummary} from './order-payments.mjs';
 import {balanceRefundRequest,partialRefundRef,normalizeRefundAccount} from './partial-refunds.mjs';
@@ -29,7 +30,7 @@ const trim=(v,max)=>typeof v==='string'?v.trim().slice(0,max+1):'';
 const fingerprint=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // All mutations are admin-only and run in the same transaction as the order and refund liability.
-export async function resolveRefund({db,ref,orderId,financialRef,eventId,data,actor,at,fail}){
+export async function resolveRefund({db,ref,orderId,financialRef,eventId,data,actor,at,fail,loadStock=readReplacementStock}){
  const key=String(data.requestId||''),action=data.action;
  if(!/^[a-f0-9]{32}$/.test(key)||!['draft','approve','reopen'].includes(action)||data.confirm!==true)
   fail('invalid-argument','처리 방식과 확인 여부를 확인해 주세요.');
@@ -53,7 +54,7 @@ export async function resolveRefund({db,ref,orderId,financialRef,eventId,data,ac
   const disposition=String(data.disposition||''),reason=trim(data.reason,500),operator=trim(data.operator,120),evidence=trim(data.evidence,500),replacement=trim(data.replacement,500);
   const method=String(data.method||'bank');
   const amount=data.amountCents;
-  const decision={disposition,amountCents:amount,reason,operator,evidence,replacement,method,
+  const decision={disposition,amountCents:amount,reason,operator,evidence,replacement,method,...(disposition==='replacement'?{replacementItems:data.replacementItems||[]}:{}),
    consent:data.consent===true,fulfilled:data.fulfilled===true};
   const account=data.iban||data.beneficiary?normalizeRefundAccount({...data,confirm:true}):request.account||null;
   const hash=fingerprint({action,decision,account:disposition==='refund'&&method==='bank'?account:null,revision:data.reviewRevision,orderRevision:data.orderRevision});
@@ -68,7 +69,7 @@ export async function resolveRefund({db,ref,orderId,financialRef,eventId,data,ac
    const field=dispositionFields[current.disposition];
    if(!field||!Number.isSafeInteger(order[field])||order[field]<current.amountCents)fail('failed-precondition','내부처리 장부가 일치하지 않습니다.');
    patch[field]=order[field]-current.amountCents;
-   Object.assign(changes,{status:request.account?'registered':'awaitingAccount',resolution:null});
+   Object.assign(changes,{status:request.account?'registered':'awaitingAccount',resolution:current.replacementItems?.length?{...current,status:'draft',fulfilled:false,consent:false,at,by:actor}:null});
   }else{
    if(!openCandidate(request,refund))fail('failed-precondition','이미 처리되었거나 종료된 요청입니다.');
    if(!['refund','donation','replacement','other'].includes(disposition)||!Number.isSafeInteger(amount)||amount<=0||amount!==reviewAmount(order,request,refund)||
@@ -76,10 +77,24 @@ export async function resolveRefund({db,ref,orderId,financialRef,eventId,data,ac
     fail('invalid-argument','현재 처리 가능 금액 및 처리 방식을 확인하세요.');
    if(disposition==='refund'&&!['bank','cash','other'].includes(method))fail('invalid-argument','환불 방식을 확인하세요.');
    if(action==='approve'&&(!reason||!operator))fail('invalid-argument','사유와 담당자는 필수입니다.');
-   if(action==='approve'&&disposition!=='refund'&&(!decision.consent||!evidence||!decision.fulfilled||disposition==='replacement'&&!replacement))
+   if(action==='approve'&&disposition!=='refund'&&(!decision.consent||!evidence||!decision.fulfilled||disposition==='replacement'&&!Array.isArray(data.replacementItems)))
     fail('invalid-argument','고객 동의·증빙 및 실제 내부처리 완료를 확인하세요. 대체 상품은 품목과 수량을 기록하세요.');
    if(action==='approve'&&disposition==='refund'&&method==='bank'&&!account)fail('failed-precondition','은행 환불을 승인하려면 확인된 RIB가 필요합니다.');
    if((data.iban||data.beneficiary)&&!account)fail('invalid-argument','예금주와 IBAN을 확인하세요.');
+   const book=financial.data()||{eventId,revision:0,expenses:[],finalizedAt:null};
+   let next=book;
+   if(disposition==='replacement'){
+    const stock=await loadStock(tx,db,eventId,book,key);
+    const replacementItems=normalizeReplacement(data.replacementItems,stock,fail);
+    const delivered=(book.losses||[]).filter(l=>!l.voidedAt&&l.replacementRequestId===key);
+    if(delivered.length&&(delivered.length!==replacementItems.length||replacementItems.some(i=>!delivered.some(l=>l.productId===i.id&&l.qty===i.qty))))fail('failed-precondition','이미 전달 기록된 대체품은 변경할 수 없습니다. 실제 손실 장부부터 확인해 주세요.');
+    decision.replacementItems=replacementItems;
+    decision.replacement=replacementText(replacementItems,amount);
+    next=action==='approve'?approveReplacement(book,key,order,replacementItems,{at,actor,reason,operator},fail):reserveReplacement(book,key,order.id,replacementItems);
+   }else if(book.replacementReservations?.some(r=>r.requestId===key)){
+    next=reserveReplacement(book,key,order.id,[]);
+   }
+   writeReplacementFinancial(tx,financialRef,book,next,at,actor);
    changes.resolution={...decision,status:action==='approve'?'approved':'draft',at,by:actor};
    if(action==='approve'){
     const legacy=legacyReservation(refund);

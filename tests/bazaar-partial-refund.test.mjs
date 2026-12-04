@@ -31,10 +31,12 @@ function fixture({legacy=false,account=true,synthetic=false}={}){
  const db={runTransaction:async fn=>{
   const writes=[];const tx={get:async ref=>{assert.equal(writes.length,0,'Firestore reads precede writes');return {data:()=>structuredClone(records.get(ref.path))};},
    create:(ref,v)=>writes.push(()=>{assert.ok(!records.has(ref.path));records.set(ref.path,structuredClone(v));}),
+   set:(ref,v)=>writes.push(()=>records.set(ref.path,structuredClone(v))),
    update:(ref,v)=>writes.push(()=>{assert.ok(records.has(ref.path));records.set(ref.path,{...records.get(ref.path),...structuredClone(v)});})};
   const result=await fn(tx);writes.forEach(write=>write());return result;
  }};
  const decide=(extra={})=>resolveRefund({db,ref:doc('order'),financialRef:doc('financial'),orderId:order.id,eventId:order.eventId,actor:'admin',at,
+  loadStock:async()=>[{id:'rice',titleKo:'쌀',titleFr:'Riz',available:5,priceCents:2000,packQty:2,boxPriceTtcCents:1000}],
   fail:(code,message)=>{throw Object.assign(new Error(message),{code});},data:{requestId:request.id,action:'approve',orderRevision:1,reviewRevision:0,disposition:'refund',amountCents:4000,operator:'Fixture',reason:'Inventory shortage',confirm:true,...extra}});
  return {records,requestPath,refundPath,request,decide,order};
 }
@@ -62,13 +64,14 @@ test('internal decisions require consent, evidence and completion, preserve actu
  for(const [disposition,field] of [['donation','donationCents'],['replacement','replacementCents'],['other','otherResolutionCents']]){
   const f=fixture({synthetic:true,account:false});
   await assert.rejects(f.decide({disposition}),{code:'invalid-argument'});
-  const data={disposition,consent:true,fulfilled:true,evidence:'Customer agreement',replacement:'2 replacement products at agreed value'};
+  const data={disposition,consent:true,fulfilled:true,evidence:'Customer agreement',replacementItems:[{id:'rice',qty:2}]};
   await f.decide({...data,action:'draft'});
   assert.equal(orderPaymentSummary(f.records.get('order')).internalResolved,0);
   const approved=await f.decide({...data,reviewRevision:1});
   assert.equal(approved.payment.internalResolved,4000);
   assert.equal(approved.payment.net,6300);assert.equal(approved.payment.refunded,0);assert.equal(approved.payment.refundDue,0);
   assert.equal(f.records.get('order')[field],4000);
+  if(disposition==='replacement'){assert.equal(f.records.get('financial').losses[0].amountCents,1000);assert.equal(f.records.get('financial').replacementReservations.length,0);}
   assert.equal(f.records.has(f.refundPath),false);
   assert.equal(publicRefundRequest(f.records.get('order'),f.records.get(f.requestPath),null).status,'internal');
   await f.decide({reviewRevision:2,action:'reopen'});

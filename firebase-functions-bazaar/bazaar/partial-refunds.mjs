@@ -11,12 +11,12 @@ export const normalizeRefundAccount=(data)=>{
  if(!beneficiary||beneficiary.length>120||!validRefundIban(iban)||bic&&!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bic)||data.confirm!==true)return null;
  return {beneficiary,iban,bic};
 };
-export function partialRefundRequest(order,{revision,at,items,totalCents,removed,pickupShortage=false,reason}){
+export function partialRefundRequest(order,{revision,at,items,totalCents,removed,pickupShortage=false,reason,group}){
  const decrease=order.totalCents-totalCents;
  if(!(decrease>0)||!removed.length||!items.length&&!pickupShortage||!(order.transferReportedAt||order.bankConfirmedAt))return null;
  const estimate=order.bankConfirmedAt?Math.min(decrease,Math.max(0,orderPaymentSummary({...order,totalCents}).refundDue-(order.reservedRefundCents||0))):decrease;
  if(estimate<=0)return null;
- return {id:partialRefundKey(order.id,revision),eventId:order.eventId,revision,createdAt:at,estimatedCents:estimate,
+ return {id:partialRefundKey(order.id,group?revision+":"+group:revision),eventId:order.eventId,revision,createdAt:at,estimatedCents:estimate,
   previousTotalCents:order.totalCents,totalCents,items:removed,status:'awaitingAccount',...(pickupShortage?{pickupShortage:true,reason}: {})};
 }
 export function balanceRefundRequest(order,at,{allowNoEmail=false}={}){
