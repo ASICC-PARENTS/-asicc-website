@@ -14,7 +14,10 @@ export const mailFields = (type, dueAt = iso(Date.now())) => ({
   dueAt, urgentDueAt: urgentTypes.has(type) ? dueAt : null, status: 'queued', providerKey: randomUUID()
 });
 const reschedule = (type, dueAt) => ({ dueAt, urgentDueAt: urgentTypes.has(type) ? dueAt : null });
-// Manual reminders may follow an expired personal deadline, but not the event deadline.
+// Keep the old window for existing queued jobs. Only an explicit administrator
+// action may authorize a reminder beyond the event deadline or reconciliation.
+export const manualReminderEvent=(order,event)=>!!event&&order?.eventId===event.eventId
+  &&['published','closed'].includes(event.status)&&Number.isFinite(Date.parse(event.transferCutoff));
 export const manualReminderWindow=(order,event,time)=>order?.eventId===event?.eventId&&!!event&&!event.finalizedAt&&!event.reconciliationStartedAt&&time<Date.parse(event.transferCutoff);
 export const eligibleReminder = (order, event, policy, time) => order?.email && order.eventId === event?.eventId
   && policy?.reminderMode === 'auto' && !event.finalizedAt && !event.reconciliationStartedAt
@@ -34,7 +37,7 @@ function manualStillEligible(job,order,event,time){
   if(job.type==='refundCompleted')return job.change?.amountCents>0&&!!job.change.at;
   if(job.type==='confirmed'||job.type==='partialRefund'||job.type==='refundRequest')return mailMatchesOrder(job,order);
   if(job.type==='bulkCancel')return order.cancelReason==='unpaidFinalization';
-  if(job.type==='reminderFinal')return manualReminderWindow(order,event,time)&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||!order.reminderFinalAt);
+  if(job.type==='reminderFinal')return (job.manualLateReminder===true?job.eventId===order.eventId&&manualReminderEvent(order,event):manualReminderWindow(order,event,time))&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||!order.reminderFinalAt);
   return job.type==='other'||!order.canceledAt;
 }
 

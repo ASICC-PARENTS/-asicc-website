@@ -1,7 +1,7 @@
 import {mailKinds,policyMode} from './mail-policy.mjs';
 import { createHash } from 'node:crypto';
 import { BazaarError } from '../../firebase-functions-bazaar/bazaar/service.mjs';
-import { eligibleReminder, mailFields, manualReminderWindow } from './mail.mjs';
+import { eligibleReminder, mailFields, manualReminderEvent, manualReminderWindow } from './mail.mjs';
 import {balanceRefundRequest,partialRefundRef} from '../../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
 import {orderPaymentSummary} from '../../firebase-functions-bazaar/bazaar/order-payments.mjs';
 import {latestTransferCutoff} from '../../firebase-functions-bazaar/bazaar/order-intake.mjs';
@@ -53,7 +53,7 @@ function directEligible(kind,order,event,policy,record){
   if(kind==='bulkCancel')return !!order.canceledAt&&order.cancelReason==='unpaidFinalization';
   if(kind==='confirmed')return !!order.bankConfirmedAt&&!order.canceledAt&&orderPaymentSummary(order).settled;
   if(kind==='reminderFinal')return !order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt
-    &&manualReminderWindow(order,event,Date.now());
+    &&manualReminderEvent(order,event);
   if(kind==='refundCompleted')return record?.change?.amountCents>0&&!!record.change.at;
   if(kind==='additionalPayment')return !order.canceledAt&&record?.change?.amountCents>0&&orderPaymentSummary(order).additionalDue===record.change.amountCents;
   if(kind==='refundRequest'){const p=orderPaymentSummary(order);return !!order.bankConfirmedAt&&order.partialRefundIds?.includes(record?.change?.requestId)&&p.refundDue-p.reservedRefund===record?.change?.estimatedCents&&(order.revision||0)===record?.change?.revision;}
@@ -247,7 +247,8 @@ export function createMailAdmin(db,mail) {
         const newId=alreadySent?orderId+'_direct_'+digest.slice(0,24):baseId;
         const ref=outbox.doc(newId);
         const fields={...mailFields(type,requestedAt),type,eventId,orderId,mode:'manual',requestedAt,manualBy:uid,
-          explicitDirect:true,expectedEmail,deliveryUncertain:false,lastError:null,sendingUntil:null};
+          explicitDirect:true,expectedEmail,deliveryUncertain:false,lastError:null,sendingUntil:null,
+          ...(kind==='reminderFinal'?{manualLateReminder:!manualReminderWindow(order,eventSnap.data(),Date.now())}:{})};
         if(alreadySent){
           tx.create(ref,{...fields,createdAt:requestedAt,attempts:0,resendOf:baseId,
             ...(record.change?{change:record.change}:{}),...(record.template?{template:record.template}:{})});
@@ -386,8 +387,12 @@ export function createMailAdmin(db,mail) {
           throw conflict('발송 대기 또는 미발송이 확인된 실패 이메일만 즉시 발송할 수 있습니다.');
         if(status==='queued'&&record.dueAt>requestedAt)throw conflict('아직 발송 예정 시각이 되지 않았습니다.');
         const fields=mailFields(record.type,requestedAt);
+        const reminderEvent=kind==='reminderFinal'?(await tx.get(eventRef(eventId))).data():null;
+        if(kind==='reminderFinal'&&!directEligible(kind,order,reminderEvent,policy,record))
+          throw conflict('미입금 상태의 유효한 행사 주문만 독촉할 수 있습니다.');
         tx.update(ref,{...fields,providerKey:record.providerKey??fields.providerKey,mode:'manual',eventId,requestedAt,manualBy:uid,
           deliveryUncertain:false,lastError:null,firstAttemptAt:null,sendingUntil:null,
+          ...(kind==='reminderFinal'?{manualLateReminder:!manualReminderWindow(order,reminderEvent,Date.now())}:{}),
           ...(status==='failed'?{retryBy:uid,retryAt:requestedAt,retryHistory:[...(record.retryHistory||[]),
             {at:requestedAt,by:uid,reason:record.lastError||null}]}:{})});
         return data.id;
@@ -440,12 +445,12 @@ export function createMailAdmin(db,mail) {
       return db.runTransaction(async tx=>{
         if(opening&&policyMode((await tx.get(policyRef)).data(),type)==='off')throw conflict('이 이메일은 발송이 꺼져 있습니다.');
         const active=type==='reminderFinal'&&opening?(await tx.get(eventRef(eventId))).data():null;
-        if(type==='reminderFinal'&&opening&&!manualReminderWindow({eventId},active,Date.now()))throw conflict('행사 전체 송금 마감 이전의 현재 행사만 알림을 준비할 수 있습니다.');
+        if(type==='reminderFinal'&&opening&&!manualReminderEvent({eventId},active))throw conflict('발행되었거나 종료된 행사의 주문만 독촉할 수 있습니다.');
         const rows=await Promise.all(targets.map(async target=>({order:(await tx.get(target.order)).data(),job:await tx.get(target.job)})));
         const recipients=[],skipped=[];
         for(const {order,job} of rows){
           if(order?.eventId!==eventId)continue;
-          if(opening&&type==='reminderFinal'&&!manualReminderWindow(order,active,Date.now()))continue;
+          if(opening&&type==='reminderFinal'&&!manualReminderEvent(order,active))continue;
           const stored=job.data();
           if(op==='mailManualPrepare'){
             const reason=!matchesManual(order,eventId,type,audience,data.excludeReported!==false)?'audience-mismatch':
@@ -464,6 +469,7 @@ export function createMailAdmin(db,mail) {
             if(!matchesManual(order,eventId,type,audience,data.excludeReported!==false)||type==='reminderFinal'&&order.reminderFinalAt)continue;
             const requestedAt=now();
             tx.update(job.ref,{...mailFields(jobType,requestedAt),status:'queued',mode:'manual',requestedAt,template,
+              ...(type==='reminderFinal'?{manualLateReminder:!manualReminderWindow(order,active,Date.now())}:{}),
               manualPreviousStatus:null,manualPreviousDueAt:null});
             recipients.push({id:order.id,jobId:job.id});
           }else if(!queueManual&&stored?.status==='manualReserved'&&stored.manualBy===uid){
