@@ -1,4 +1,4 @@
-name: Verify and release pickup, card receipts and stock loss
+name: Verify and release stock-linked pickup and replacement resolutions
 on:
   pull_request:
     branches: [main]

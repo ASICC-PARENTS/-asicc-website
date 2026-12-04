@@ -1,3 +1,4 @@
+import {readReplacementStock} from './replacement-stock.mjs';
 import {lossKinds,lossCost,lossTotal,profitWithLoss} from './event-losses.mjs';
 import {partialRefundRequest,partialRefundRef,partialRefundKey,normalizeRefundAccount,publicRefundRequest} from './partial-refunds.mjs';
 import {approvedRefund,openCandidate,linkedRefundKey,readReviewRequests,reviewView,balanceReviewCandidate,resolveRefund} from './refund-resolution.mjs';
@@ -454,6 +455,15 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
       return pickupAccessAdmin({db,eventRef,archiveRef:eventArchives.doc(data.eventId),data:{...data,op},actor:req.auth.uid,fail:(code,message)=>{throw new HttpsError(code,message);}});
     }
+    if(op==='replacementStock'){
+      if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
+      return db.runTransaction(async tx=>{
+        const [active,archived,financial]=await Promise.all([tx.get(eventRef),tx.get(eventArchives.doc(data.eventId)),tx.get(eventFinancials.doc(data.eventId))]);
+        const event=active.data()||archived.data()?.event;
+        if(!event||!['published','closed'].includes(event.status))bad('행사를 확인해 주세요.');
+        return {stock:await readReplacementStock(tx,db,data.eventId,financial.data()||{},s(data.requestId))};
+      },{readOnly:true});
+    }
     if(['pickupList','pickupCommit','pickupCorrect'].includes(op)){
       if(!validEventId(s(data.eventId)))bad('행사 주소를 확인해 주세요.');
       return pickupAdmin({db,orders,eventRef,archiveRef:eventArchives.doc(data.eventId),op,data,actor:req.auth.uid,now,fail:(code,message)=>{throw new HttpsError(code,message);}});
@@ -747,6 +757,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const supplierSet=new Set(purchaseRows.docs.filter(doc=>doc.data().confirmed).map(doc=>doc.data().vendor));
         const orderSuppliers=new Set(orderRows.docs.filter(doc=>!doc.data().canceledAt).flatMap(doc=>doc.data().items.map(item=>item.supplier).filter(Boolean)));
         const errors=[];
+        if(old.replacementReservations?.length)errors.push('확보한 대체품의 처리 승인이 남아 있습니다. / Remplacements réservés à valider.');
         if(lateRows.docs.some(doc=>doc.data().status==='pending'))
           errors.push('장부에 반영하지 않은 늦은 입금 검토 건이 있습니다. / Des virements tardifs restent à comptabiliser.');
         if(['open','scheduled','unavailable'].includes(orderIntakeState(event)))
@@ -854,6 +865,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
           if(previous)throw new HttpsError('already-exists','같은 손실번호가 존재합니다.');
           const p=product?.data(),order=linked?.data(),qty=data.qty,amount=lossCost(p,qty),date=s(data.actualDate);
           if(amount===null||!cents(amount)||p.bazaarEventId&&p.bazaarEventId!==eventId||!lossKinds.includes(data.kind)||!depositDetails({actualDate:date})||!date||date>at.slice(0,10)||data.orderId&&order?.eventId!==eventId)bad('손실 상품, 수량, 매입원가, 날짜와 연결 주문을 확인하세요.');
+          if(data.kind==='replacement'&&losses.some(l=>!l.voidedAt&&l.replacementRequestId&&l.orderId===data.orderId&&l.productId===data.productId))bad('이 주문의 대체품 손실은 이미 자동 기록되어 있습니다. 중복 등록할 수 없습니다.');
           next={id:key,productId:data.productId,titleKo:p.titleKo,titleFr:p.titleFr,qty,boxPriceTtcCents:p.boxPriceTtcCents,packQty:p.packQty,amountCents:amount,kind:data.kind,actualDate:date,reason,operator,
             orderId:order?.id||'',orderRef:order?.orderRef||'',createdAt:at,createdBy:req.auth.uid};
         }
@@ -876,6 +888,11 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const event=active.data()?.eventId===eventId?active.data():archived.data()?.event;
         if(!event||!['published','closed'].includes(event.status)||orderIntakeState(event)==='open'||financial.data()?.finalizedAt)throw new HttpsError('failed-precondition','주문 접수 종료 및 결산 미확정 상태에서 현장판매를 등록하세요.');
         if(card.exists)throw new HttpsError('already-exists','이미 등록된 HelloAsso 결제번호입니다.');
+        if(financial.data()?.replacementReservations?.length||financial.data()?.losses?.some(l=>!l.voidedAt&&l.replacementRequestId)){
+          const stock=await readReplacementStock(tx,db,eventId,financial.data());
+          if(lines.some(i=>{const p=stock.find(p=>p.id===i.id);return p?.available!=null&&i.qty>p.available;}))
+            throw new HttpsError('failed-precondition','대체품으로 확보된 수량을 제외한 판매 가능 재고가 부족합니다.');
+        }
         const items=products.map((doc,index)=>{const p=doc.data(),line=lines[index];if(!p||p.bazaarEventId&&p.bazaarEventId!==eventId||p.retailCents!==line.priceCents)throw new HttpsError('failed-precondition','행사 상품과 실제 판매 가격을 확인하세요.');return orderItem(p,line.id,line.qty);});
         const totalCents=orderTotal(items);
         if(data.cardAmountCents!==totalCents)bad('실제 카드결제액과 상품 판매 합계가 일치해야 합니다.');

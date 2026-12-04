@@ -519,6 +519,7 @@ test('approval-gated refund review uses real isolated Firestore transactions and
       shortageItems:[{id:'hotdog',titleKo:'핫도그',titleFr:'Hot-dog',qty:2,priceCents:500}]});
     return key;
   };
+  await db.doc('bazaarEventProjects/'+eventId+'/products/rice').set({bazaarEventId:eventId,titleKo:'쌀',titleFr:'Riz',retailCents:1000,packQty:2,boxPriceTtcCents:1000,limitMode:'manual',manualLimit:6,soldQty:2});
   const cash=await make('BZTESTCASH'),internal=await make('BZTESTINT'),ids=[cash,internal];
   const get=async()=> (await admin('eventPartialRefunds',{ids})).requests;
   const ledger=async()=> (await admin('eventRefunds',{ids})).refunds;
@@ -534,7 +535,7 @@ test('approval-gated refund review uses real isolated Firestore transactions and
   assert.equal(pending.payment.refunded,0);assert.equal(pending.payment.reservedRefund,1000);
   assert.equal((await ledger()).length,1);assert.equal((await ledger())[0].orderId,cash);
   const resolved=await decide(b,{action:'approve',disposition:'replacement',consent:true,fulfilled:true,
-    evidence:'Fixture customer consent',replacement:'1 substitute item, agreed EUR 10'});
+    evidence:'Fixture customer consent',replacementItems:[{id:'rice',qty:1}]});
   assert.equal(resolved.payment.internalResolved,1000);assert.equal(resolved.payment.refundDue,0);assert.equal(resolved.payment.refunded,0);
   assert.equal((await ledger()).length,1);
   const closed=(await get()).find(row=>row.orderId===internal);
