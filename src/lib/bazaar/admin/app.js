@@ -975,7 +975,7 @@ function partialRefundRequestTable(rows){
  const t=language;
  if(!rows.length)return '<p class="notice">'+t('처리 결정을 기다리는 요청이 없습니다.','Aucune demande à examiner.')+'</p>';
  return '<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호 / 주문자','Commande / client'),t('대상 상품 및 사유','Articles et motif'),t('처리 가능액','Montant disponible'),t('처리 상태','État du traitement')].map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+
- rows.map(r=>'<tr><td><button class="linkbtn refund-select-order" data-review-order="'+esc(r.orderId)+'" data-review-request="'+esc(r.id)+'">'+esc(r.orderRef)+'</button><br><span>'+esc(r.name)+'</span></td><td>'+esc(r.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', ')||t('반환 차액','Solde à restituer'))+(r.pickupShortage?' · '+t('미수령','Non remis'):'')+(r.reason?'<br><small>'+esc(r.reason)+'</small>':'')+'</td><td><b>'+money((r.availableCents??0)/100)+'</b></td><td>'+esc(r.resolution?.status==='draft'?t('처리안 저장','Projet enregistré')+' · '+dispositionName(r.resolution.disposition):partialStatus(r.status))+'<br><small>'+esc(r.accountRegistered?t('RIB 접수 완료','RIB reçu'):t('RIB 미등록','RIB manquant'))+'</small>'+(r.legacyReservation?'<br><small>'+t('기존 자동등록 · 승인 필요','Ancienne réservation automatique · à approuver')+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div>';
+ rows.map(r=>'<tr><td><button class="linkbtn refund-select-order" data-review-order="'+esc(r.orderId)+'" data-review-request="'+esc(r.id)+'">'+esc(r.orderRef)+'</button><br><span>'+esc(r.name)+'</span></td><td>'+esc(r.replacementDifference?t('대체품 차액 환불','Solde après remplacement'):r.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', ')||t('반환 차액','Solde à restituer'))+(r.pickupShortage?' · '+t('미수령','Non remis'):'')+(r.reason?'<br><small>'+esc(r.reason)+'</small>':'')+'</td><td><b>'+money((r.availableCents??0)/100)+'</b></td><td>'+esc(r.resolution?.status==='draft'?t('처리안 저장','Projet enregistré')+' · '+dispositionName(r.resolution.disposition):partialStatus(r.status))+'<br><small>'+esc(r.accountRegistered?t('RIB 접수 완료','RIB reçu'):t('RIB 미등록','RIB manquant'))+'</small>'+(r.legacyReservation?'<br><small>'+t('기존 자동등록 · 승인 필요','Ancienne réservation automatique · à approuver')+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 async function openPartialRefundRequests(id){await refundTable(id);}
 function reviewEditor(row,stock){
@@ -986,7 +986,7 @@ function reviewEditor(row,stock){
  return '<section class="refund-review panel pad"><h3>'+t('처리 결정 작성','Décision de traitement')+' · '+esc(row.orderRef)+' · '+esc(row.name)+'</h3>'+
  '<p>'+t('실제 반환 가능 금액','Montant réellement disponible')+' <strong>'+money((row.availableCents||0)/100)+'</strong> · '+esc(row.items.map(i=>(fr?i.titleFr:i.titleKo)+' × '+i.qty).join(', '))+'</p>'+
  (!row.canReview||row.availableCents<=0?'<p class="notice warning">'+t('입금 확인 전이거나 현재 반환 가능 잔액이 없습니다. 결제 내역을 확인하세요.','Virement non confirmé ou aucun solde disponible. Vérifiez les paiements.')+'</p></section>':
- '<div class="form-grid"><label class="field wide">'+t('처리 방식','Type de traitement')+'<select id="review-disposition">'+options(dispositions())+'</select></label>'+
+ '<div class="form-grid"><label class="field wide">'+t('처리 방식','Type de traitement')+'<select id="review-disposition">'+options(row.replacementDifference?dispositions().filter(([key])=>key==='refund'):dispositions())+'</select></label>'+
  textField('review-operator',t('담당자 (필수)','Responsable (obligatoire)'),value('operator',bazaarAuth.currentUser?.displayName||''),120)+
  textField('review-reason',t('처리 사유 (필수)','Motif (obligatoire)'),value('reason',row.reason||''))+
  '<div class="field wide" id="review-refund-fields"><label class="field">'+t('실제 환불 방식','Mode de remboursement')+'<select id="review-method">'+[['bank',t('계좌이체','Virement')],['cash',t('현금','Espèces')],['other',t('기타','Autre')]].map(([key,label])=>'<option value="'+key+'" '+((d.method||'bank')===key?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
@@ -997,7 +997,10 @@ function reviewEditor(row,stock){
  '<div class="field wide" id="review-internal-fields"><p class="notice warning">'+t('고객의 동의 없이 환불 권리를 소멸시키지 않습니다. 실제 내부처리 완료 후에만 승인하세요.','Ne renoncez pas au remboursement sans le consentement du client. Validez uniquement après exécution du règlement interne.')+'</p>'+
  '<label><input id="review-consent" type="checkbox" '+(d.consent?'checked':'')+'> '+t('고객이 해당 처리와 금액에 명시적으로 동의했음을 확인','Consentement explicite du client à ce traitement et à ce montant')+'</label>'+
  '<label><input id="review-fulfilled" type="checkbox" '+(d.fulfilled?'checked':'')+'> '+t('실제 내부처리가 완료됨 (대체품은 전달 및 실재고 확인 완료)','Traitement interne effectué (articles de remplacement remis et stock vérifié)')+'</label>'+
- '<div id="review-replacement-field" class="field"><strong>'+t('대체 상품 · 수량 (재고 연동)','Articles de remplacement · quantités (stock)')+'</strong><p>'+t('고객 합의 처리 금액: ','Montant convenu : ')+money((row.availableCents||0)/100)+'</p>'+(d.replacement&&!d.replacementItems?.length?'<p class="notice">'+t('기존 메모: ','Ancienne note : ')+value('replacement')+'</p>':'')+replacementPicker(stock,fr,d.replacementItems||[])+'</div></div>'+
+ '<div id="review-replacement-field" class="field"><strong>'+t('대체 상품 · 수량 (재고 연동)','Articles de remplacement · quantités (stock)')+'</strong><p>'+t('미수령 상품 반환 가능 금액: ','Montant disponible des articles non remis : ')+money((row.availableCents||0)/100)+'</p>'+(row.replacementDeliveredAt?'<p class="notice">'+t('픽업에서 실제 전달 및 재고 차감 완료. 금액과 고객 동의를 확인하세요.','Remise et déduction du stock déjà enregistrées au retrait. Confirmez le montant et le consentement.')+'</p>':'')+(d.replacement&&!d.replacementItems?.length?'<p class="notice">'+t('기존 메모: ','Ancienne note : ')+value('replacement')+'</p>':'')+replacementPicker(stock,fr,d.replacementItems||[])+
+ (row.supportsReplacementDifference?'<label class="field">'+t('대체 정산 방식','Règlement du remplacement')+'<select id="review-replacement-mode"><option value="full">'+t('전액 대체 합의 (추가 환불 없음)','Remplacement intégral (sans remboursement)')+'</option><option value="difference">'+t('대체 + 차액 환불','Remplacement + remboursement du solde')+'</option></select></label>'+
+ '<label id="review-replacement-credit-field" class="field" hidden>'+t('합의한 대체 인정액 (€)','Montant convenu du remplacement (€)')+'<input type="number" step="0.01" min="0.01" max="'+Math.max(0,(row.availableCents-1)/100)+'" id="review-replacement-credit" inputmode="decimal"></label>'+
+ '<p class="notice" id="review-difference-preview"></p>':'<p class="notice warning">'+t('차액 환불 기능 연결 대기 중. 차액이 있는 대체 건은 승인하지 마세요.','Fonction de remboursement du solde en attente. Ne validez pas un remplacement avec solde.')+'</p>')+'</div></div>'+
  '<label class="field wide">'+t('내부 비고 / 고객 동의 및 처리 증빙 (내부처리 시 필수)','Note / preuve du consentement et du traitement (obligatoire pour le règlement interne)')+'<textarea id="review-evidence" maxlength="500">'+value('evidence')+'</textarea></label></div>'+
  '<p class="muted small">'+t('승인 전까지 장부에 등록되지 않습니다. 승인 자체는 고객 이메일 발송 또는 은행 송금을 실행하지 않습니다. 대체품은 처리안 저장 시 확보하고, 실제 전달 승인 시 손실 원가를 자동 기록합니다.','Aucune écriture avant approbation. La validation ne déclenche ni e-mail ni virement bancaire. Les articles de remplacement sont réservés au brouillon ; leur coût est enregistré à la validation de la remise.')+'</p>'+
  '<div class="actions"><button type="button" class="btn neutral" id="review-draft">'+t('처리안 저장','Enregistrer le projet')+'</button><button type="button" class="btn primary" id="review-approve">'+t('최종 처리 승인','Valider le traitement')+'</button></div></section>');
@@ -1015,7 +1018,7 @@ async function refundTable(selectedId,selectedKey){
  }
  const fields=[
   [t('환불번호','Réf. remboursement'),r=>r.id],[t('주문번호','Commande'),r=>r.orderRef],[t('주문자','Client'),r=>r.name],
-  [t('환불 유형','Type'),r=>r.pickupShortage?t('미수령 환불','Articles non remis'):refundKinds().find(([kind])=>kind===r.kind)?.[1]||r.kind],
+  [t('환불 유형','Type'),r=>r.replacementDifference?t('대체품 차액','Solde après remplacement'):r.pickupShortage?t('미수령 환불','Articles non remis'):refundKinds().find(([kind])=>kind===r.kind)?.[1]||r.kind],
   [t('대상 상품','Produits'),r=>r.items.map(item=>(fr?item.titleFr:item.titleKo)+' × '+item.qty).join(', ')],
   [t('환불액 (€)','Montant (€)'),r=>r.amountCents/100],[t('방식','Mode'),r=>r.method],
   [t('담당자','Responsable'),r=>r.operator],[t('승인일시','Approbation'),r=>r.approvedAt||r.createdAt],
@@ -1024,7 +1027,7 @@ async function refundTable(selectedId,selectedKey){
  const filters='<div class="actions"><input type="search" id="refund-filter" placeholder="'+t('주문번호, 주문자, 담당자','Commande, client, responsable')+
   '"><select id="refund-status"><option value="">'+t('유효 승인 내역','Approbations valides')+'</option>'+['pending','completed','void'].map(value=>
    '<option value="'+value+'">'+refundStatus(value)+'</option>').join('')+'</select><input type="date" id="refund-date" aria-label="'+t('등록일','Date de création')+'"></div>';
- const internals=internal.length?'<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호','Commande'),t('처리 방식','Traitement'),t('금액','Montant'),t('담당자 · 증빙','Responsable · preuve'),t('관리','Gestion')].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+internal.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(dispositionName(r.resolution.disposition))+(r.resolution.replacement?'<br>'+esc(r.resolution.replacement):'')+'</td><td>'+money(r.resolution.amountCents/100)+'</td><td>'+esc(r.resolution.operator+' · '+dateLabel(r.resolution.at))+'<br>'+esc(r.resolution.reason)+'<br>'+esc(r.resolution.evidence)+'</td><td><button class="linkbtn" data-review-reopen="'+esc(r.id)+'" data-review-order="'+esc(r.orderId)+'">'+t('정정 / 재검토','Corriger / réexaminer')+'</button> '+(r.resolution.replacementItems?.length?'<small>'+t('대체품 손실 자동 기록','Perte de remplacement enregistrée')+'</small>':'<button class="linkbtn" data-action="loss-add" data-id="'+esc(r.orderId)+'">'+t('제품 손실 기록','Enregistrer une perte')+'</button>')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="notice">'+t('승인된 내부처리 내역이 없습니다.','Aucun traitement interne validé.')+'</p>';
+ const internals=internal.length?'<div class="sheet refund-candidate-table"><table><thead><tr>'+[t('주문번호','Commande'),t('처리 방식','Traitement'),t('금액','Montant'),t('담당자 · 증빙','Responsable · preuve'),t('관리','Gestion')].map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+internal.map(r=>'<tr><td>'+esc(r.orderRef)+'</td><td>'+esc(dispositionName(r.resolution.disposition))+(r.resolution.replacement?'<br>'+esc(r.resolution.replacement):'')+(r.resolution.differenceRefundCents?'<br><small>'+t('별도 차액 환불 요청: ','Remboursement distinct : ')+money(r.resolution.differenceRefundCents/100)+'</small>':'')+'</td><td>'+money(r.resolution.amountCents/100)+'</td><td>'+esc(r.resolution.operator+' · '+dateLabel(r.resolution.at))+'<br>'+esc(r.resolution.reason)+'<br>'+esc(r.resolution.evidence)+'</td><td><button class="linkbtn" data-review-reopen="'+esc(r.id)+'" data-review-order="'+esc(r.orderId)+'">'+t('정정 / 재검토','Corriger / réexaminer')+'</button> '+(r.resolution.replacementItems?.length?'<small>'+t('대체품 손실 자동 기록','Perte de remplacement enregistrée')+'</small>':'<button class="linkbtn" data-action="loss-add" data-id="'+esc(r.orderId)+'">'+t('제품 손실 기록','Enregistrer une perte')+'</button>')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="notice">'+t('승인된 내부처리 내역이 없습니다.','Aucun traitement interne validé.')+'</p>';
  modal(t('행사 환불 관리','Remboursements du bazar'),selectedEvent().name,
   '<h3>'+t('처리 결정 대기 · '+candidates.length+'건','Décisions en attente · '+candidates.length)+'</h3><p class="muted small">'+t('주문번호를 눌러 환불 또는 내부처리 방식을 작성하세요. RIB 접수만으로 승인되지 않습니다.','Sélectionnez une commande pour décider du remboursement ou du traitement interne. Le RIB ne vaut pas approbation.')+'</p><div id="refund-candidates">'+partialRefundRequestTable(candidates)+'</div><div id="refund-review-editor"></div>'+
   '<h3 style="margin-top:24px">'+t('최종 승인 환불 장부','Registre des remboursements approuvés')+'</h3>'+filters+'<div class="sheet" id="refund-sheet"></div>'+
@@ -1040,7 +1043,35 @@ async function refundTable(selectedId,selectedKey){
   panel.innerHTML=reviewEditor(row,stock);
   root.querySelectorAll('[data-review-request]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.reviewRequest===row.id&&button.dataset.reviewOrder===row.orderId)));
   const disposition=$('#review-disposition');if(!disposition){panel.scrollIntoView({block:'nearest'});return;}
-  bindReplacementPicker(panel.querySelector('.replacement-picker'),stock,fr);
+  const picker=panel.querySelector('.replacement-picker');
+  bindReplacementPicker(picker,stock,fr);
+  const mode=$('#review-replacement-mode'),credit=$('#review-replacement-credit'),available=row.availableCents;
+  let modeEdited=false,creditEdited=false;
+  const saved=row.resolution?.replacementCreditCents;
+  if(mode&&Number.isSafeInteger(saved)&&saved>0&&saved<=available){
+   mode.value=saved<available?'difference':'full';credit.value=(saved/100).toFixed(2);modeEdited=true;creditEdited=true;
+  }
+  const updateDifference=()=>{
+   if(!mode)return;
+   let retail=0;
+   for(const line of picker.querySelectorAll('.replacement-item-row')){
+    const p=stock.find(p=>p.id===line.querySelector('[data-replacement-product]').value);
+    const qty=Number(line.querySelector('[data-replacement-qty]').value);
+    if(p&&Number.isSafeInteger(qty)&&qty>0)retail+=p.priceCents*qty;
+   }
+   if(!modeEdited)mode.value=retail>0&&retail<available?'difference':'full';
+   if(!creditEdited)credit.value=retail>0&&retail<available?(retail/100).toFixed(2):'';
+   $('#review-replacement-credit-field').hidden=mode.value!=='difference';
+   const applied=mode.value==='full'?available:Math.round(Number(credit.value)*100);
+   const preview=$('#review-difference-preview');
+   preview.textContent=t('대체 인정액: ','Montant du remplacement : ')+money(applied/100)+' · '+t('별도 차액 환불: ','Solde à rembourser : ')+money(Math.max(0,available-applied)/100)+'. '+t('최종 대체 승인 후 차액을 환불 검토 대기에 등록합니다.','Après validation du remplacement, le solde sera soumis à une approbation séparée.');
+  };
+  if(mode){
+   mode.addEventListener('change',()=>{modeEdited=true;updateDifference();});
+   credit.addEventListener('input',()=>{creditEdited=true;updateDifference();});
+   for(const event of ['input','change','click'])picker.addEventListener(event,updateDifference);
+   updateDifference();
+  }
   const refresh=()=>{
    const cash=disposition.value==='refund';$('#review-refund-fields').hidden=!cash;$('#review-internal-fields').hidden=cash;
    $('#review-replacement-field').hidden=disposition.value!=='replacement';$('#review-account').hidden=$('#review-method').value!=='bank';
@@ -1052,7 +1083,13 @@ async function refundTable(selectedId,selectedKey){
    const data={id:row.orderId,eventId,requestId:row.id,orderRevision:row.orderRevision,reviewRevision:row.reviewRevision,action,confirm:true,
     disposition:disposition.value,amountCents:row.availableCents,operator:get('operator'),reason:get('reason'),evidence:get('evidence'),
     method:cash?get('method'):'other',consent:!cash&&$('#review-consent').checked,fulfilled:!cash&&$('#review-fulfilled').checked};
-   if(data.disposition==='replacement'){try{data.replacementItems=readReplacementPicker(panel.querySelector('.replacement-picker'),stock,fr);}catch(err){alert(err.message);return;}}
+   if(data.disposition==='replacement'){try{
+    if(!row.supportsReplacementDifference)throw new Error(t('새 정산 서버에 연결되지 않았습니다. 잠시 후 새로고침하세요.','Le serveur de règlement mis à jour n’est pas encore accessible. Actualisez dans un instant.'));
+    data.replacementItems=readReplacementPicker(picker,stock,fr);
+    const applied=mode.value==='full'?available:Math.round(Number(credit.value)*100);
+    if(mode.value==='difference'&&(!credit.value||!Number.isSafeInteger(applied)||applied<=0||applied>=available||!credit.validity.valid))throw new Error(t('대체 인정액은 0보다 크고 반환 가능 금액보다 작아야 합니다.','Le montant du remplacement doit être positif et inférieur au solde disponible.'));
+    data.replacementCreditCents=applied;
+   }catch(err){alert(err.message);return;}}
    if(bank&&action==='approve'){data.beneficiary=get('beneficiary');data.iban=get('iban');data.bic=get('bic');}
    if(action==='approve'&&showFieldIssues([
     [$('#review-operator'),!data.operator?t('담당자를 입력하세요.','Indiquez le responsable.'):''],
@@ -1063,8 +1100,8 @@ async function refundTable(selectedId,selectedKey){
     [$('#review-beneficiary'),bank&&(!row.accountRegistered||data.iban)&&!data.beneficiary?t('예금주를 입력하세요.','Indiquez le titulaire.'):''],
     [$('#review-iban'),bank&&(!row.accountRegistered||data.beneficiary)&&!validRefundIban(data.iban?.replace(/\s/g,'').toUpperCase())?t('확인된 IBAN을 입력하세요.','Saisissez un IBAN valide.'):''],
    ]))return;
-   if(action==='approve'&&!confirm(row.orderRef+' · '+dispositionName(data.disposition)+' · '+money(data.amountCents/100)+'\n'+t('최종 처리 승인하시겠습니까? 송금 및 메일 발송은 실행되지 않습니다.','Valider ce traitement ? Aucun virement ni e-mail ne sera envoyé.')))return;
-   void run(button,async()=>{await request('resolveRefundRequest',data);await load();await refundTable(row.orderId,action==='draft'?row.id:undefined);});
+   if(action==='approve'&&!confirm(row.orderRef+' · '+dispositionName(data.disposition)+' · '+money((data.replacementCreditCents??data.amountCents)/100)+(data.replacementCreditCents&&data.replacementCreditCents<data.amountCents?'\n'+t('차액 환불 검토 대기: ','Solde à examiner : ')+money((data.amountCents-data.replacementCreditCents)/100):'')+'\n'+t('최종 처리 승인하시겠습니까? 송금 및 메일 발송은 실행되지 않습니다.','Valider ce traitement ? Aucun virement ni e-mail ne sera envoyé.')))return;
+   void run(button,async()=>{const result=await request('resolveRefundRequest',data);await load();await refundTable(row.orderId,result.differenceRequestId||(action==='draft'?row.id:undefined));});
   };
   $('#review-draft').onclick=e=>submit(e.currentTarget,'draft');$('#review-approve').onclick=e=>submit(e.currentTarget,'approve');
   panel.scrollIntoView({block:'nearest'});
@@ -1078,7 +1115,7 @@ async function refundTable(selectedId,selectedKey){
   if(!confirm(t('내부처리 승인만 정정하며 실제 상품 및 현금 기록은 변경하지 않습니다.','Le traitement interne sera réexaminé ; aucun mouvement de stock ou de trésorerie ne sera effectué.')))return;
   void run(b,async()=>{await request('resolveRefundRequest',{id:row.orderId,eventId,requestId:row.id,orderRevision:row.orderRevision,reviewRevision:row.reviewRevision,action:'reopen',reason,operator,confirm:true});await load();await refundTable(row.orderId,row.id);});
  });
- $('#refund-internal-export').onclick=()=>orderWorkbook('ASICC-internal-resolutions',[t('주문번호','Commande'),t('주문자','Client'),t('처리방식','Traitement'),t('금액 EUR','Montant EUR'),t('대체 상품','Articles de remplacement'),t('사유','Motif'),t('증빙','Preuve'),t('담당자','Responsable'),t('승인일시','Validation')],internal.map(r=>[r.orderRef,r.name,dispositionName(r.resolution.disposition),r.resolution.amountCents/100,r.resolution.replacement,r.resolution.reason,r.resolution.evidence,r.resolution.operator,r.resolution.at]));
+ $('#refund-internal-export').onclick=()=>orderWorkbook('ASICC-internal-resolutions',[t('주문번호','Commande'),t('주문자','Client'),t('처리방식','Traitement'),t('금액 EUR','Montant EUR'),t('대체 상품','Articles de remplacement'),t('대체품 판매가 EUR','Valeur de vente EUR'),t('별도 차액 환불 요청 EUR','Solde distinct EUR'),t('사유','Motif'),t('증빙','Preuve'),t('담당자','Responsable'),t('승인일시','Validation')],internal.map(r=>[r.orderRef,r.name,dispositionName(r.resolution.disposition),r.resolution.amountCents/100,r.resolution.replacement,(r.resolution.retailTotalCents??0)/100,(r.resolution.differenceRefundCents??0)/100,r.resolution.reason,r.resolution.evidence,r.resolution.operator,r.resolution.at]));
  const selected=candidates.find(r=>r.orderId===selectedId&&(!selectedKey||r.id===selectedKey));if(selected)await selectReview(selected);
  let key=8,asc=false;
  const parisDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'});

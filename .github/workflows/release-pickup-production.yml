@@ -1,4 +1,4 @@
-name: Verify and release pickup actual receiving and inventory loss management
+name: Verify and release immediate pickup replacement and difference refunds
 on:
   pull_request:
     branches: [main]

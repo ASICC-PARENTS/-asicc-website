@@ -643,3 +643,46 @@ test('pickup actual receipts, supplier substitution and loss use the same live i
  book=await get();assert.equal(book.stock.find(x=>x.id===extra.id).available,2);assert.equal(book.stock.find(x=>x.id===extra.id).receivedQty,3);
  assert.equal(book.history.length,1);assert.equal(book.losses.length,1);
 });
+
+
+test('actual pickup replacement immediately deducts inventory and only the later approved difference enters cash ledger', {timeout:30000}, async t=>{
+ const projectId='demo-asicc-difference-'+id().slice(0,8),eventId='bazaar-difference-fixture';
+ const db=createFirestore({projectId,token:()=> 'owner',emulator:loopback});
+ t.after(async()=>assert.ok((await fetch(loopback+'/emulator/v1/projects/'+projectId+'/databases/(default)/documents',{method:'DELETE'})).ok));
+ let sends=0;
+ const service=createBazaar({db,FieldValue,siteUrl:()=>site,sendQueuedMail:async()=>{sends++;return true;}});
+ const uid='difference-admin';await db.doc('members/'+uid).set({role:'admin',status:'approved'});
+ const admin=(op,data={})=>service.bazaarAdmin({auth:{uid,token:{email_verified:true}},data:{op,eventId,...data}});
+ await db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',serial:1,scopedProducts:true,orderCutoff:future(-3600000),transferCutoff:future(-1800000),pickupAt:future(-600000)});
+ const product=(title,retailCents,soldQty)=>({bazaarEventId:eventId,titleKo:title,titleFr:title,supplier:'Fixture',packQty:5,boxPriceTtcCents:1000,retailCents,soldQty,visible:true,manualLimit:10,limitMode:'manual'});
+ await db.doc('bazaarEventProjects/'+eventId+'/products/rice').set(product('Rice',1000,1));
+ await db.doc('bazaarEventProjects/'+eventId+'/products/tofu').set(product('Tofu',300,0));
+ await db.doc('bazaarEventProjects/'+eventId+'/products/noodle').set(product('Noodle',200,0));
+ await db.doc('bazaarPurchaseOrders/'+id()).set({eventId,vendor:'Fixture',confirmed:true,lines:['rice','tofu','noodle'].map(id=>({id,qty:1,per:5,unit:'BOX'}))});
+ const key=id();
+ await db.doc('bazaarOrders/'+key).set({id:key,eventId,orderRef:'BZTESTDIFF',name:'Fixture',bankConfirmedAt:future(-1000),depositedCents:1000,totalCents:1000,revision:0,items:[{id:'rice',titleKo:'Rice',titleFr:'Rice',qty:1,priceCents:1000}]});
+ const list=()=>admin('pickupList'),stock=()=>admin('replacementStock',{inventoryDetails:true}),ledger=async()=> (await admin('eventRefunds',{ids:[key]})).refunds,
+  reviews=async()=> (await admin('eventPartialRefunds',{ids:[key]})).requests;
+ assert.equal((await list()).immediateReplacement,true);
+ const replacements=[{id:'tofu',qty:1},{id:'noodle',qty:2}];
+ const input={confirm:true,orders:[{id:key,revision:0,orderRevision:0,note:'',followupDate:'',items:[{id:'rice',qty:0,confirmed:false,disposition:'replacement',shortageQty:1,replacementItems:replacements,replacementDelivered:true}]}]};
+ assert.equal((await admin('pickupCommit',input)).shortageRequests,1);
+ let book=await stock();
+ assert.equal(book.stock.find(x=>x.id==='tofu').available,4);assert.equal(book.stock.find(x=>x.id==='noodle').available,3);
+ assert.equal(book.losses.length,2);assert.equal(book.losses.reduce((sum,l)=>sum+l.amountCents,0),600);
+ const pickup=(await list()).orders.find(o=>o.id===key);
+ assert.equal(pickup.replacementDeliveries.length,2);assert.equal(pickup.shortage,1);
+ assert.equal((await ledger()).length,0);
+ const review=(await reviews())[0];
+ assert.equal(review.availableCents,1000);assert.ok(review.replacementDeliveredAt);assert.equal(review.resolution.fulfilled,true);
+ const decide=(row,options)=>admin('resolveRefundRequest',{id:key,requestId:row.id,orderRevision:row.orderRevision,reviewRevision:row.reviewRevision,amountCents:row.availableCents,operator:'Fixture',reason:'Fixture agreement',confirm:true,...options});
+ const approval=await decide(review,{action:'approve',disposition:'replacement',replacementItems:replacements,replacementCreditCents:700,consent:true,fulfilled:true,evidence:'Customer agrees'});
+ assert.equal(approval.payment.internalResolved,700);assert.equal(approval.payment.refundDue,300);assert.equal(approval.payment.reservedRefund,0);
+ assert.equal((await ledger()).length,0);assert.equal((await stock()).losses.length,2);
+ const difference=(await reviews()).find(r=>r.id===approval.differenceRequestId);
+ assert.equal(difference.availableCents,300);assert.ok(difference.replacementDifference);
+ const cash=await decide(difference,{action:'approve',disposition:'refund',method:'cash'});
+ assert.equal(cash.payment.reservedRefund,300);assert.equal(cash.payment.refunded,0);
+ const records=await ledger();assert.equal(records.length,1);assert.equal(records[0].amountCents,300);assert.equal(records[0].replacementDifference,true);
+ assert.equal((await stock()).losses.length,2);assert.equal(sends,0);
+});

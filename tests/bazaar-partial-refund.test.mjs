@@ -144,3 +144,52 @@ test('reported but unconfirmed partial cancellation never sends a RIB link',()=>
   assert.ok(mail.text.includes(lang==='ko'?'실제 입금이 확인되지 않았습니다':'Le virement n’est pas encore confirmé'));
  }
 });
+
+test('replacement plus cash difference: exact split, explicit separate approval, idempotency and safe reopening',async()=>{
+ const f=fixture(),replacement={disposition:'replacement',replacementCreditCents:2000,replacementItems:[{id:'rice',qty:1}],consent:true,fulfilled:true,evidence:'Customer agreed to replacement and refund of EUR 20'};
+ await f.decide({...replacement,action:'draft'});
+ assert.equal(orderPaymentSummary(f.records.get('order')).refundDue,4000);
+ assert.equal(f.records.get(f.requestPath).resolution.differenceRefundCents,2000);
+ assert.equal(f.records.get('financial').replacementReservations.length,1);
+ const result=await f.decide({...replacement,reviewRevision:1});
+ assert.equal(result.payment.internalResolved,2000);
+ assert.equal(result.payment.refundDue,2000);
+ assert.equal(result.payment.reservedRefund,0);
+ assert.equal(f.records.get('financial').losses.length,1);
+ const differencePath='order/partialRefundRequests/'+result.differenceRequestId;
+ const difference=f.records.get(differencePath);
+ assert.equal(difference.estimatedCents,2000);assert.equal(difference.replacementDifference,true);
+ assert.equal(difference.sourceReplacementRequestId,f.request.id);assert.equal(difference.items.length,0);
+ assert.equal(difference.status,'registered');
+ assert.equal(publicRefundRequest(f.records.get('order'),difference,null).estimatedCents,2000);
+ assert.equal(f.records.get(f.requestPath).settlementCapCents,2000);
+ assert.equal([...f.records.keys()].filter(k=>k.includes('/refunds/')).length,0);
+ assert.equal((await f.decide({...replacement,reviewRevision:1})).differenceRequestId,result.differenceRequestId);
+ assert.equal(f.records.get('order').partialRefundIds.length,2);
+ await assert.rejects(f.decide({...replacement,requestId:difference.id,amountCents:2000}),{code:'invalid-argument'});
+ const cash=await f.decide({requestId:difference.id,amountCents:2000,disposition:'refund',method:'cash'});
+ assert.equal(cash.payment.reservedRefund,2000);assert.equal(cash.payment.refunded,0);
+ assert.equal(f.records.get('order/refunds/'+difference.id).replacementDifference,true);
+ await f.decide({action:'reopen',reviewRevision:2});
+ assert.equal(reviewAmount(f.records.get('order'),f.records.get(f.requestPath),null),2000);
+ await f.decide({...replacement,amountCents:2000,reviewRevision:3});
+ assert.equal(f.records.get('order').partialRefundIds.length,2);
+ assert.equal(f.records.get('financial').losses.length,1);
+ assert.equal(orderPaymentSummary(f.records.get('order')).reservedRefund,2000);
+});
+test('higher priced or fully agreed replacements never create extra charges; invalid credits are rejected',async()=>{
+ for(const qty of [1,3]){
+  const f=fixture({account:false}),replacement={disposition:'replacement',replacementItems:[{id:'rice',qty}],consent:true,fulfilled:true,evidence:'Customer agreed to full replacement'};
+  for(const amount of [0,4001,2000.5])await assert.rejects(f.decide({...replacement,replacementCreditCents:amount}),{code:'invalid-argument'});
+  const result=await f.decide({...replacement,replacementCreditCents:4000});
+  assert.equal(result.payment.internalResolved,4000);assert.equal(result.payment.additionalDue,0);assert.equal(result.payment.refundDue,0);
+  assert.equal(result.differenceRequestId,null);assert.equal(f.records.get(f.requestPath).resolution.retailTotalCents,qty*2000);
+ }
+});
+test('difference RIB notification never describes replacement as a cancellation',()=>{
+ for(const lang of ['ko','fr']){
+  const mail=renderOrderEmail({order:{...original,lang,items,totalCents:2300},type:'refundRequest',site:'https://test.example.test',event:{},change:{requestId:'a'.repeat(32),estimatedCents:2000,replacementDifference:true}});
+  assert.ok(mail.subject.includes(lang==='ko'?'대체품 차액':'solde après remplacement'));
+  assert.ok(!mail.text.includes(lang==='ko'?'취소된 상품':'Articles annulés'));
+ }
+});
