@@ -520,6 +520,7 @@ test('approval-gated refund review uses real isolated Firestore transactions and
     return key;
   };
   await db.doc('bazaarEventProjects/'+eventId+'/products/rice').set({bazaarEventId:eventId,titleKo:'쌀',titleFr:'Riz',retailCents:1000,packQty:2,boxPriceTtcCents:1000,limitMode:'manual',manualLimit:6,soldQty:2});
+  await db.doc('bazaarPurchaseOrders/'+id()).set({eventId,vendor:'Fixture',confirmed:true,lines:[{id:'rice',qty:3,per:2,unit:'BOX'}]});
   const cash=await make('BZTESTCASH'),internal=await make('BZTESTINT'),ids=[cash,internal];
   const get=async()=> (await admin('eventPartialRefunds',{ids})).requests;
   const ledger=async()=> (await admin('eventRefunds',{ids})).refunds;
@@ -564,6 +565,7 @@ test('pickup shortage atomically creates a refund review; onsite card sales and 
   await db.doc('bazaarEventProjects/'+eventId).set(event);
   const product=db.doc('bazaarEventProjects/'+eventId+'/products/fixture-product');
   await product.set({bazaarEventId:eventId,titleKo:'테스트 상품',titleFr:'Produit fixture',supplier:'Test',packQty:10,boxPriceTtcCents:2000,retailCents:500,soldQty:3,visible:true,storage:'ambient'});
+  await db.doc('bazaarPurchaseOrders/'+id()).set({eventId,vendor:'Test',confirmed:true,lines:[{id:'fixture-product',qty:1,per:10,unit:'BOX'}]});
   const key=id(),ref=db.doc('bazaarOrders/'+key);
   await ref.set({id:key,eventId,orderRef:'BZTEST01',name:'Fixture',email:'fixture@example.test',buyerToken:id()+id(),bankConfirmedAt:future(-1000),depositedCents:1500,totalCents:1500,revision:0,
     items:[{id:'fixture-product',qty:3,priceCents:500,titleKo:'테스트 상품',titleFr:'Produit fixture',supplier:'Test'}]});
@@ -609,4 +611,35 @@ test('pickup shortage atomically creates a refund review; onsite card sales and 
   assert.equal(historical.records.filter(r=>r.type==='deposit').length,1);
   assert.equal(historical.records.filter(r=>r.type==='payoutReference').length,1);
   assert.equal(sends,0);
+});
+
+
+test('pickup actual receipts, supplier substitution and loss use the same live isolated inventory ledger', {timeout:30000}, async t=>{
+ const projectId='demo-asicc-receipt-'+id().slice(0,8),eventId='bazaar-receipt-fixture';
+ const db=createFirestore({projectId,token:()=> 'owner',emulator:loopback});
+ t.after(async()=>assert.ok((await fetch(loopback+'/emulator/v1/projects/'+projectId+'/databases/(default)/documents',{method:'DELETE'})).ok));
+ const service=createBazaar({db,FieldValue,siteUrl:()=>site,sendQueuedMail:async()=>false});
+ const uid='receipt-admin';await db.doc('members/'+uid).set({role:'admin',status:'approved'});
+ const admin=(op,data={})=>service.bazaarAdmin({auth:{uid,token:{email_verified:true}},data:{op,eventId,...data}});
+ const event={eventId,status:'closed',serial:1,scopedProducts:true,orderCutoff:future(-3600000),transferCutoff:future(-1800000),pickupAt:future(-600000)};
+ await db.doc('bazaarEventProjects/'+eventId).set(event);
+ const p=db.doc('bazaarEventProjects/'+eventId+'/products/rice');
+ await p.set({bazaarEventId:eventId,titleKo:'쌀',titleFr:'Riz',supplier:'Supplier',packQty:5,boxPriceTtcCents:1000,retailCents:500,soldQty:4,visible:true,manualLimit:99,limitMode:'manual'});
+ const po=db.doc('bazaarPurchaseOrders/'+id());await po.set({eventId,vendor:'Supplier',confirmed:true,lines:[{id:'rice',qty:2,per:5,unit:'BOX'}]});
+ const get=async()=>admin('replacementStock',{inventoryDetails:true});
+ assert.equal((await get()).stock.find(x=>x.id==='rice').available,6);
+ const receipt={requestId:id(),revision:0,kind:'supplierReplacement',actualDate:future(-1000).slice(0,10),reason:'Supplier gave another SKU',operator:'Fixture',confirm:true,items:[{id:'rice',qty:7}],newItems:[{titleKo:'대체 상품',titleFr:'Substitut',supplier:'Supplier',qty:3,unitCostCents:100,retailCents:0,storage:'frozen'}]};
+ const result=await admin('savePickupReceipt',receipt);
+ assert.equal(result.revision,1);assert.equal((await admin('savePickupReceipt',receipt)).replayed,true);
+ let book=await get();
+ assert.equal(book.stock.find(x=>x.id==='rice').confirmedQty,10);assert.equal(book.stock.find(x=>x.id==='rice').receivedQty,7);assert.equal(book.stock.find(x=>x.id==='rice').available,3);
+ const extra=book.stock.find(x=>x.inventoryOnly);assert.equal(extra.receivedQty,3);assert.equal(extra.available,3);
+ assert.equal((await db.doc('bazaarEventProjects/'+eventId+'/products/'+extra.id).get()).data().visible,false);
+ assert.equal((await po.get()).data().lines[0].qty,2);assert.equal((await p.get()).data().soldQty,4);
+ assert.equal(book.history.length,1);assert.equal(book.losses.length,0);
+ await assert.rejects(admin('savePickupReceipt',{...receipt,requestId:id()}),{code:'failed-precondition'});
+ const loss=await admin('saveEventLoss',{source:'pickup',lossId:id(),revision:1,action:'add',kind:'lost',productId:extra.id,qty:1,actualDate:future(-1000).slice(0,10),operator:'Fixture',reason:'Lost after delivery',confirm:true});
+ assert.equal(loss.losses[0].amountCents,100);
+ book=await get();assert.equal(book.stock.find(x=>x.id===extra.id).available,2);assert.equal(book.stock.find(x=>x.id===extra.id).receivedQty,3);
+ assert.equal(book.history.length,1);assert.equal(book.losses.length,1);
 });

@@ -1,39 +1,64 @@
 import {createHash} from 'node:crypto';
 import {lossCost} from './event-losses.mjs';
 
-// Prefer confirmed procurement quantities. Otherwise use the existing finite inventory limit;
-// neither is a physical count, so actual stock must be checked before handover.
-export function replacementStock(products,purchases,financial={},excludeRequest=''){
+// A confirmed PO is the starting quantity. A recorded delivery replaces it, never a sales limit.
+// An explained shortage reduces the historical allocation only when the physical deficit has
+// already been deducted from receipt or loss; an unexplained non-delivery remains unavailable.
+export function replacementStock(products,purchases,financial={},excludeRequest='',orders=[]){
  const confirmed=purchases.filter(p=>p.confirmed);
  const sorted=[...products].sort((a,b)=>b.id.length-a.id.length);
- const received=new Map();
+ const ordered=new Map(),receipts=new Map((financial.inventoryReceipts||[]).map(r=>[r.productId,r]));
+ const shortages=new Map(),linkedShortages=new Map();
+ for(const order of orders)for(const item of order.shortageItems||[]){
+  shortages.set(item.id,(shortages.get(item.id)||0)+item.qty);
+  const key=order.id+':'+item.id;linkedShortages.set(key,(linkedShortages.get(key)||0)+item.qty);
+ }
  for(const po of confirmed)for(const l of po.lines||[]){
-  const p=sorted.find(p=>l.id===p.id||l.id?.startsWith(p.id+'-')&&/^-(k|n|u)-\d+-\d+$/.test(l.id.slice(p.id.length)));
+  let p=sorted.find(p=>l.id===p.id||l.id?.startsWith(p.id+'-')&&/^-(k|n|u)-\d+-\d+$/.test(l.id.slice(p.id.length)));
+  if(!p){
+   const matches=sorted.filter(p=>p.supplier===po.vendor&&(p.titleKo===l.name||p.titleFr===l.name));
+   if(matches.length===1)p=matches[0];
+  }
   if(!p||!Number.isSafeInteger(l.qty)||l.qty<0)continue;
   const per=['BOX','박스'].includes(l.unit)?l.per:1;
   if(!Number.isSafeInteger(per)||per<1)continue;
-  received.set(p.id,(received.get(p.id)||0)+l.qty*per);
+  ordered.set(p.id,(ordered.get(p.id)||0)+l.qty*per);
  }
- return products.filter(p=>lossCost(p,1)!==null&&Number.isSafeInteger(p.retailCents)).map(p=>{
-  const purchased=received.get(p.id),cap=p.limitMode==='box'?p.plannedBoxes*p.packQty:p.limitMode==='manual'?p.manualLimit:null;
-  const total=purchased??(confirmed.some(po=>po.vendor===p.supplier)?null:cap);
-  const ownLossQty=excludeRequest?(financial.losses||[]).filter(l=>!l.voidedAt&&l.productId===p.id&&l.replacementRequestId===excludeRequest).reduce((n,l)=>n+l.qty,0):0;
-  const losses=(financial.losses||[]).filter(l=>!l.voidedAt&&l.productId===p.id&&(!excludeRequest||l.replacementRequestId!==excludeRequest)).reduce((n,l)=>n+l.qty,0);
-  const reserved=(financial.replacementReservations||[]).filter(r=>r.requestId!==excludeRequest).flatMap(r=>r.items).filter(i=>i.id===p.id).reduce((n,i)=>n+i.qty,0);
-  const available=Number.isSafeInteger(total)&&total>=0?Math.max(ownLossQty,total-(p.soldQty||0)-losses-reserved):ownLossQty||null;
-  return {id:p.id,titleKo:p.titleKo||p.id,titleFr:p.titleFr||p.titleKo||p.id,priceCents:p.retailCents,boxPriceTtcCents:p.boxPriceTtcCents,packQty:p.packQty,available,source:purchased!==undefined?'purchase':'limit'};
+ return products.map(p=>{
+  const confirmedQty=ordered.get(p.id)??(p.inventoryOnly?0:null), receipt=receipts.get(p.id);
+  const receivedQty=receipt?.qty??confirmedQty;
+  const known=Number.isSafeInteger(receivedQty)&&receivedQty>=0;
+  const physicalLosses=(financial.losses||[]).filter(l=>!l.voidedAt&&l.productId===p.id);
+  const ownLossQty=excludeRequest?physicalLosses.filter(l=>l.replacementRequestId===excludeRequest).reduce((n,l)=>n+l.qty,0):0;
+  const lossQty=physicalLosses.reduce((n,l)=>n+l.qty,0);
+  const ownReserved=(financial.replacementReservations||[]).filter(r=>r.requestId!==excludeRequest).flatMap(r=>r.items).filter(i=>i.id===p.id).reduce((n,i)=>n+i.qty,0);
+  // Losses linked to non-delivery of the same original SKU are not a second order obligation.
+  const linked=new Map();
+  for(const l of physicalLosses.filter(l=>l.orderId&&['lost','misdelivery','damaged'].includes(l.kind))){
+   const key=l.orderId+':'+p.id;linked.set(key,(linked.get(key)||0)+l.qty);
+  }
+  const explainedByLoss=[...linked].reduce((n,[key,qty])=>n+Math.min(qty,linkedShortages.get(key)||0),0);
+  const explainedByReceipt=receipt&&confirmedQty!==null?Math.max(0,confirmedQty-receipt.qty):0;
+  const covered=Math.min(shortages.get(p.id)||0,explainedByReceipt+explainedByLoss);
+  const allocatedQty=Math.max(0,(p.soldQty||0)-covered);
+  const balance=known?receivedQty-allocatedQty-lossQty+ownLossQty-ownReserved:null;
+  const selectable=lossCost(p,1)!==null&&Number.isSafeInteger(p.retailCents)&&p.retailCents>=0;
+  const available=selectable?(known?Math.max(ownLossQty,balance):ownLossQty||null):null;
+  return {id:p.id,titleKo:p.titleKo||p.id,titleFr:p.titleFr||p.titleKo||p.id,supplier:p.supplier||'',priceCents:p.retailCents??null,boxPriceTtcCents:p.boxPriceTtcCents??null,packQty:p.packQty??null,
+   available,source:receipt?'receipt':confirmedQty!==null?'purchase':'missing',confirmedQty,receivedQty,receipt:receipt||null,
+   allocatedQty,coveredShortageQty:covered,lossQty,reservedQty:ownReserved,balance,inventoryOnly:p.inventoryOnly===true,selectable};
  });
 }
-export async function readReplacementStock(tx,db,eventId,financial,excludeRequest=''){
- const [products,purchases]=await Promise.all([tx.get(db.collection('bazaarEventProjects/'+eventId+'/products')),tx.get(db.collection('bazaarPurchaseOrders').where('eventId','==',eventId))]);
- return replacementStock(products.docs.map(d=>({...d.data(),id:d.id})),purchases.docs.map(d=>d.data()),financial,excludeRequest);
+export async function readReplacementStock(tx,db,eventId,financial,excludeRequest='',knownOrders){
+ const [products,purchases,orderDocs]=await Promise.all([tx.get(db.collection('bazaarEventProjects/'+eventId+'/products')),tx.get(db.collection('bazaarPurchaseOrders').where('eventId','==',eventId)),knownOrders?null:tx.get(db.collection('bazaarOrders').where('eventId','==',eventId))]);
+ return replacementStock(products.docs.map(d=>({...d.data(),id:d.id})),purchases.docs.map(d=>d.data()),financial,excludeRequest,knownOrders||orderDocs.docs.map(d=>d.data()));
 }
 export function normalizeReplacement(items,stock,fail){
  if(!Array.isArray(items)||!items.length||items.length>30||new Set(items.map(i=>i?.id)).size!==items.length)
   fail('invalid-argument','재고에서 대체 상품과 수량을 선택하세요.');
  return items.map(i=>{
   const p=stock.find(p=>p.id===i?.id);
-  if(!p||!Number.isSafeInteger(i.qty)||i.qty<1||i.qty>10000||p.available===null||i.qty>p.available)
+  if(!p||!Number.isSafeInteger(i.qty)||i.qty<1||i.qty>10000||!Number.isSafeInteger(p.available)||i.qty>p.available)
    fail('failed-precondition','대체 상품 재고가 부족하거나 확인되지 않습니다. 다시 선택하세요.');
   return {id:p.id,titleKo:p.titleKo,titleFr:p.titleFr,qty:i.qty,priceCents:p.priceCents,boxPriceTtcCents:p.boxPriceTtcCents,packQty:p.packQty};
  });

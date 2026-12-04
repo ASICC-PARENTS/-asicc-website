@@ -1,4 +1,4 @@
-name: Verify and release stock-linked pickup and replacement resolutions
+name: Verify and release pickup actual receiving and inventory loss management
 on:
   pull_request:
     branches: [main]

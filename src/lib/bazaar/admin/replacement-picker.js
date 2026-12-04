@@ -3,12 +3,12 @@ const money=c=>(c/100).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFr
 function itemRow(stock,fr,item={}){
  const t=(ko,french)=>fr?french:ko;
  const choices=stock.filter(p=>p.available>0||p.id===item.id);
- const options='<option value="">'+t('재고 상품 선택','Choisir dans le stock')+'</option>'+choices.map(p=>'<option value="'+e(p.id)+'" '+(p.id===item.id?'selected':'')+'>'+e((fr?p.titleFr:p.titleKo)||p.titleKo)+' · '+t('잔량','Restant')+' '+(p.available??'—')+' · '+(p.source==='purchase'?t('확정 발주','Commande confirmée'):t('예정 한도','Limite prévue'))+' · '+money(p.priceCents)+'</option>').join('');
+ const options='<option value="">'+t('재고 상품 선택','Choisir dans le stock')+'</option>'+choices.map(p=>'<option value="'+e(p.id)+'" '+(p.id===item.id?'selected':'')+'>'+e((fr?p.titleFr:p.titleKo)||p.titleKo)+' · '+t('잔량','Restant')+' '+(p.available??'—')+' · '+(p.source==='receipt'?t('실제 입고','Réception réelle'):t('확정 발주','Commande confirmée'))+' · '+money(p.priceCents)+'</option>').join('');
  return '<div class="replacement-item-row"><select data-replacement-product aria-label="'+t('대체 상품','Article de remplacement')+'">'+options+'</select><label>'+t('수량','Quantité')+' <input data-replacement-qty type="number" inputmode="numeric" min="1" step="1" value="'+(item.qty||1)+'"></label><button type="button" class="btn neutral" data-replacement-remove aria-label="'+t('품목 삭제','Supprimer')+'">×</button></div>';
 }
 export function replacementPicker(stock,fr,items=[]){
  const t=(ko,french)=>fr?french:ko;
- return '<div class="replacement-picker"><p class="muted small">'+t('발주·판매·손실·대체품 확보 내역에 연동된 장부상 잔량입니다. 실제 재고도 확인해 주세요. 저장하면 수량을 확보하고, 환불 관리에서 실제 전달과 고객 동의를 확인한 뒤 최종 승인합니다.','Solde théorique des achats, ventes, pertes et réservations. Vérifiez le stock physique. L’enregistrement réserve la quantité ; validez la remise réelle et le consentement dans la gestion des remboursements.')+'</p>'+
+ return '<div class="replacement-picker"><p class="muted small">'+t('확정 발주 및 실제 입고·판매·손실·대체품 확보 내역에 연동된 잔량입니다. 실제 재고도 확인해 주세요. 저장하면 수량을 확보하고, 환불 관리에서 실제 전달과 고객 동의를 확인한 뒤 최종 승인합니다.','Solde des commandes fournisseur, réceptions, ventes, pertes et réservations. Vérifiez le stock physique. L’enregistrement réserve la quantité ; validez la remise réelle et le consentement dans la gestion des remboursements.')+'</p>'+
  '<div data-replacement-rows>'+(items.length?items:[{}]).map(i=>itemRow(stock,fr,i)).join('')+'</div><button type="button" class="btn neutral" data-replacement-add>'+t('+ 대체 상품 추가','+ Ajouter un article')+'</button><p class="muted small" data-replacement-total></p></div>';
 }
 export function bindReplacementPicker(container,stock,fr){

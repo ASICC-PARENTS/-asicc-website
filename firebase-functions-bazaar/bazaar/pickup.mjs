@@ -88,7 +88,7 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
         return view;
       }));
       const financial=(await tx.get(db.doc('bazaarEventFinancials/'+eventId))).data()||{};
-      return {orders:result,stock:financial.finalizedAt?[]:(await readReplacementStock(tx,db,eventId,financial)).map(({id,titleKo,titleFr,priceCents,available,source})=>({id,titleKo,titleFr,priceCents,available,source}))};
+      return {orders:result,stock:financial.finalizedAt?[]:(await readReplacementStock(tx,db,eventId,financial,'',orderDocs.docs.map(doc=>doc.data()))).map(({id,titleKo,titleFr,priceCents,available,source})=>({id,titleKo,titleFr,priceCents,available,source}))};
     },{readOnly:true});
   }
   if(!['pickupCommit','pickupCorrect'].includes(op)||data.confirm!==true||!Array.isArray(data.orders)||data.orders.length<1||data.orders.length>12)fail('invalid-argument','최종 전달 확인이 필요합니다.');
