@@ -66,8 +66,20 @@
     "date": "2027-03-05",
     "title_ko": "Les Bruyères 중학교 한국어 국제섹션 지원 마감",
     "title_fr": "Date limite de candidature en section coréenne (collège Les Bruyères)",
-    "desc_ko": "공식 지원서에 따라 3월 5일 전에 Collège Les Bruyères (6 rue Volta, 92400 Courbevoie)로 보내주세요.",
-    "desc_fr": "Dossier à retourner avant le 5 mars au collège Les Bruyères (6 rue Volta, 92400 Courbevoie)."
+    "desc_ko": "학교 공지상 3월 5일 마감. 방문·우편(6 rue Volta, 92400 Courbevoie) 또는 이메일(ce.0922523t@ac-versailles.fr) 제출. 교육청 지원서에는 3월 5일 전이라고 적혀 있어 3월 4일까지 제출을 권장합니다.",
+    "desc_fr": "Date limite annoncée par le collège : le 5 mars. Dépôt sur place ou par courrier (6 rue Volta, 92400 Courbevoie), ou par courriel (ce.0922523t@ac-versailles.fr). Le dossier de l’académie indique « avant le 5 mars » : dépôt conseillé au plus tard le 4 mars."
+  },
+  {
+    "kind": "info",
+    "tentative": false,
+    "place_ko": "이메일",
+    "place_fr": "Par courriel",
+    "path": "news/2026-12-03-college-les-bruyeres-admissions-2027/",
+    "date": "2027-03-12",
+    "title_ko": "Les Bruyères 중학교 필기시험 안내 발송 시작",
+    "title_fr": "Début de l’envoi des convocations au test écrit (collège Les Bruyères)",
+    "desc_ko": "3월 12일부터 필기시험 대상자에게 이메일로 안내합니다.",
+    "desc_fr": "Envoi par courriel aux candidats convoqués au test écrit à partir du 12 mars."
   },
   {
     "kind": "info",
@@ -75,12 +87,11 @@
     "place_ko": "Les Bruyères 중학교",
     "place_fr": "Collège Les Bruyères",
     "path": "news/2026-12-03-college-les-bruyeres-admissions-2027/",
-    "date": "2027-03-31",
-    "monthOnly": true,
-    "title_ko": "Les Bruyères 중학교 면접·입학시험 (3월 중)",
-    "title_fr": "Entretien et test d’entrée au collège Les Bruyères (courant mars)",
-    "desc_ko": "서류 심사를 통과한 지원자에게 개별 안내합니다. 해외 거주자에게는 전화나 온라인 방식이 제안될 수 있습니다.",
-    "desc_fr": "Sur convocation si le dossier est retenu. Un échange téléphonique ou électronique pourra être proposé aux candidats résidant à l’étranger."
+    "date": "2027-03-22",
+    "title_ko": "Les Bruyères 중학교 필기시험·구술면접 시작",
+    "title_fr": "Début du test écrit et de l’entretien oral (collège Les Bruyères)",
+    "desc_ko": "3월 22일부터 개별 안내에 따라 진행합니다. 교육청 지원서에 따르면 해외 거주자에게 전화나 온라인 방식이 제안될 수 있습니다.",
+    "desc_fr": "À partir du 22 mars, selon la convocation. Le dossier de l’académie prévoit la possibilité d’un échange téléphonique ou électronique pour les candidats résidant à l’étranger."
   },
   {
     "date": "2027-04-30",
@@ -94,6 +105,19 @@
     "desc_fr": "Cette échéance concerne les familles résidant hors Île-de-France, y compris à l’étranger, en décembre 2026."
   },
   {
+    "kind": "info",
+    "tentative": false,
+    "place_ko": "Les Bruyères 중학교",
+    "place_fr": "Collège Les Bruyères",
+    "path": "news/2026-12-03-college-les-bruyeres-admissions-2027/",
+    "date": "2027-06-01",
+    "monthOnly": true,
+    "title_ko": "Les Bruyères 중학교 최종 결과 안내 (6월 초)",
+    "title_fr": "Décisions d’admission au collège Les Bruyères (début juin)",
+    "desc_ko": "6월 초 가정에 안내합니다. 정확한 날짜는 공지에 명시되지 않았습니다.",
+    "desc_fr": "Communication aux familles début juin. La date exacte n’a pas été annoncée."
+  },
+  {
     "date": "2027-06-10",
     "title_ko": "유치원·초등학교 전형 결과 통보 시작",
     "title_fr": "Début de la communication des décisions (maternelle et élémentaire)",
@@ -103,18 +127,5 @@
     "place_fr": "Académie",
     "desc_ko": "6월 10일부터 가정과 학교에 순차적으로 통보됩니다.",
     "desc_fr": "Les décisions sont communiquées aux familles et aux écoles à partir du 10 juin."
-  },
-  {
-    "kind": "info",
-    "tentative": false,
-    "place_ko": "Les Bruyères 중학교",
-    "place_fr": "Collège Les Bruyères",
-    "path": "news/2026-12-03-college-les-bruyeres-admissions-2027/",
-    "date": "2027-06-30",
-    "monthOnly": true,
-    "title_ko": "Les Bruyères 중학교 최종 결과 통보 (6월 중)",
-    "title_fr": "Résultat définitif au collège Les Bruyères (courant juin)",
-    "desc_ko": "6월 중 서면으로 통보합니다.",
-    "desc_fr": "Le résultat définitif est communiqué par écrit courant juin."
   }
 ]
