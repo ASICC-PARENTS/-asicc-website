@@ -37,7 +37,7 @@ function manualStillEligible(job,order,event,time){
   if(job.type==='refundCompleted')return job.change?.amountCents>0&&!!job.change.at;
   if(job.type==='confirmed'||job.type==='partialRefund'||job.type==='refundRequest')return mailMatchesOrder(job,order);
   if(job.type==='bulkCancel')return order.cancelReason==='unpaidFinalization';
-  if(job.type==='reminderFinal')return (job.manualLateReminder===true?job.eventId===order.eventId&&manualReminderEvent(order,event):manualReminderWindow(order,event,time))&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||!order.reminderFinalAt);
+  if(job.type==='reminderFinal')return (job.manualLateReminder===true?job.eventId===order.eventId&&manualReminderEvent(order,event):manualReminderWindow(order,event,time))&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||job.manualReminderSelected===true||!order.reminderFinalAt);
   return job.type==='other'||!order.canceledAt;
 }
 

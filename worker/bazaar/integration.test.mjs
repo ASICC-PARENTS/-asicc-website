@@ -277,7 +277,13 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   assert.deepEqual((await admin('mailManualPrepare',manualFields)).recipients.map(row=>row.id),[addition.id]);
   await admin('mailManualComplete',manualFields);
   assert.equal((await db.doc(`bazaarOutbox/${addition.id}_reminderFinal`).get()).data().status,'manualSent');
-  assert.equal((await admin('mailManualPrepare',manualFields)).recipients.length,0);
+  const secondReminder=(await admin('mailManualPrepare',manualFields)).recipients[0];
+  assert.equal(secondReminder.id,addition.id);
+  assert.notEqual(secondReminder.jobId,`${addition.id}_reminderFinal`);
+  assert.equal((await db.doc(`bazaarOutbox/${secondReminder.jobId}`).get()).data().status,'manualReserved');
+  await admin('mailManualRelease',{...manualFields,ids:[addition.id],preparedJobIds:{[addition.id]:secondReminder.jobId}});
+  assert.equal((await db.doc(`bazaarOutbox/${addition.id}_reminderFinal`).get()).data().status,'manualSent');
+  assert.equal((await db.doc(`bazaarOutbox/${secondReminder.jobId}`).get()).exists,false);
   const savedPolicy=await admin('mailPolicy',{eventId,reminderMode:'auto',bulkCancel:'manual',
     reminderAt:new Date(Date.parse(event.orderCutoff)+60000).toISOString()});
   assert.equal(savedPolicy.policy.reminderMode,'auto');
@@ -290,6 +296,8 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   await db.doc(`bazaarMailSchedules/${eventId}`).update({runAt:reminderAt});
   assert.ok((await fetch(`${origin}/__scheduled?cron=*`)).ok);
   assert.equal((await scheduledJob.get()).exists,false,'Legacy automatic reminder schedules must not send');
+  // A legacy timestamp may have been written before a prior message was actually queued.
+  await scheduledOrder.update({reminderFinalAt:when(-60000)});
   const reminderFields={eventId,type:'reminderFinal',audience:'unpaid',ids:[scheduledOrder.id]};
   assert.equal((await admin('mailManualPrepare',reminderFields)).recipients.length,1);
   assert.equal((await admin('mailManualQueue',{...reminderFields,override:{introFr:'Texte de test'}})).recipients.length,1);
@@ -299,6 +307,16 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   assert.equal(capturedReminder?.status,'sent');
   assert.equal(capturedReminder.sentSnapshot.mode,'manual');
   assert.match(capturedReminder.sentSnapshot.text,/Texte de test/);
+  const resend=(await admin('mailManualPrepare',reminderFields)).recipients[0];
+  assert.notEqual(resend.jobId,scheduledJob.id);
+  const resendFields={...reminderFields,preparedJobIds:{[scheduledOrder.id]:resend.jobId},override:{introFr:'Deuxième rappel de test'}};
+  assert.equal((await admin('mailManualQueue',resendFields)).recipients[0].jobId,resend.jobId);
+  assert.equal((await admin('mailJobAction',{eventId,id:resend.jobId,action:'sendNow',confirm:true})).status,'sent');
+  const repeated=(await db.doc(`bazaarOutbox/${resend.jobId}`).get()).data();
+  assert.equal(repeated.resendOf,scheduledJob.id);assert.match(repeated.sentSnapshot.text,/Deuxième rappel de test/);
+  const previousReminder=(await scheduledJob.get()).data();
+  assert.equal(previousReminder.sentAt,capturedReminder.sentAt);
+  assert.deepEqual(previousReminder.sentSnapshot,capturedReminder.sentSnapshot);
   await scheduledOrder.delete();
   for (let i = 0; i < 4; i++) await admin('createManualOrder', { ...buyer, requestId: id(), source: 'phone', email: '' });
   const purchase = { eventId, vendor: '테스트 업체', revision: 0,
