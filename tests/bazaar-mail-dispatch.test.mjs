@@ -407,3 +407,56 @@ test('refund RIB preview is read-only, stale preview rejected, selected order on
  await f.db.doc(path+'/partialRefundRequests/'+key).set({account:{iban:'synthetic'},status:'registered'},{merge:true});
  assert.equal((await call('mailRefundCandidates',{ids:[orderId]})).rows.length,0);
 });
+
+test('overdue reminder is a separate manual type with deadline filtering, repeat history and no order mutations',async()=>{
+ const f=fixture(),path='bazaarOrders/'+orderId,beforeId=orderId+'_reminderFinal',lateId=orderId+'_reminderOverdue';
+ const event={eventId,status:'closed',transferCutoff:when(-1000),reconciliationStartedAt:when(-100)};
+ const past={...originalOrder,paymentDeadline:when(-2000),reminderFinalAt:when(-10000)};
+ const future={...originalOrder,id:anotherOrder,paymentDeadline:when(100000)};
+ await f.db.doc('bazaarEventProjects/'+eventId).set(event);
+ await f.db.doc(path).set(past);await f.db.doc('bazaarOrders/'+anotherOrder).set(future);
+ const previous={eventId,orderId,type:'reminderFinal',status:'sent',sentAt:when(-10000),providerId:'original',sentSnapshot:{subject:'Before deadline'}};
+ await f.db.doc('bazaarOutbox/'+beforeId).set(previous);
+ const manager=createMailAdmin(f.db,f.mail),params={eventId,type:'reminderOverdue',audience:'unpaid',ids:[orderId,anotherOrder]};
+ const call=(op,extra={})=>manager.admin(op,{...params,...extra},'test-admin',envelope);
+ const options=(await f.status()).manual.options.map(o=>o.kind);
+ assert(options.includes('reminderOverdue'));assert(!options.includes('reminderFinal'));
+ const prep=await call('mailManualPrepare');
+ assert.deepEqual(prep.recipients.map(r=>r.id),[orderId]);assert.equal(prep.recipients[0].jobId,lateId);assert.equal(f.calls.length,0);
+ const exact={ids:[orderId],preparedJobIds:{[orderId]:lateId}};
+ await call('mailManualQueue',exact);await f.mail.deliver(lateId,envelope);
+ assert.equal(f.get(lateId).status,'sent');assert.equal(f.calls.length,1);assert.match(f.calls[0].subject,/reminderOverdue/);
+ const second=await call('mailManualPrepare',{ids:[orderId]});
+ const next=second.recipients[0].jobId;assert.notEqual(next,lateId);
+ await call('mailManualQueue',{ids:[orderId],preparedJobIds:{[orderId]:next}});
+ assert.equal((await manager.admin('mailJobAction',{eventId,id:next,action:'sendNow',confirm:true},'test-admin',envelope)).status,'sent');
+ assert.equal(f.calls.length,2);
+ assert.equal((await f.mail.status(orderId)).filter(r=>r.type==='reminderOverdue'&&r.status==='sent').length,2);
+ assert.deepEqual(f.get(beforeId),previous);assert.deepEqual(f.db.values.get(path),past);assert.deepEqual(f.db.values.get('bazaarOrders/'+anotherOrder),future);
+ assert.equal(f.get(anotherJob).status,'queued');
+});
+test('overdue reminder never auto-sends and excludes reported, paid, card-paid, partial, future or canceled orders at dispatch',async()=>{
+ const event={eventId,status:'published',transferCutoff:when(3600000)};
+ const overdue={...originalOrder,paymentDeadline:when(-10000)};
+ const {mailKinds,autoMailAllowed,policyMode}=await import('../worker/bazaar/mail-policy.mjs');
+ assert.equal(mailKinds.reminderOverdue,'manual');assert.equal(policyMode({},'reminderOverdue'),'manual');
+ assert.equal(autoMailAllowed({modes:{reminderOverdue:'auto'}},{type:'reminderOverdue',mode:'auto'},overdue),false);
+ for(const patch of [{bankConfirmedAt:when(-100)},{transferReportedAt:when(-100)},{helloAssoCardPaidAt:when(-100),helloAssoCardCents:850},{depositedCents:200},{canceledAt:when(-100)},{paymentDeadline:when(3600000)}]){
+  const f=fixture(),path='bazaarOrders/'+orderId,id=orderId+'_reminderOverdue';
+  await f.db.doc('bazaarEventProjects/'+eventId).set(event);await f.db.doc(path).set(overdue);
+  const manager=createMailAdmin(f.db,f.mail),params={eventId,type:'reminderOverdue',audience:'unpaid',excludeReported:false,ids:[orderId]};
+  assert.equal((await manager.admin('mailManualPrepare',params,'test-admin',envelope)).recipients.length,1);
+  assert.equal((await manager.admin('mailManualQueue',params,'test-admin',envelope)).recipients.length,1);
+  await f.db.doc(path).set(patch,{merge:true});
+  await f.mail.deliver(id,envelope);
+  assert.equal(f.get(id).status,'skipped');assert.equal(f.calls.length,0);
+  await assert.rejects(f.single('reminderOverdue'),{code:'failed-precondition'});
+  assert.deepEqual(f.db.values.get(path),{...overdue,...patch});
+ }
+ const f=fixture(),path='bazaarOrders/'+orderId,id=orderId+'_reminderOverdue';
+ await f.db.doc('bazaarEventProjects/'+eventId).set(event);await f.db.doc(path).set(overdue);
+ await f.db.doc('bazaarOutbox/'+id).set({...mailFields('reminderOverdue',when(-1000)),type:'reminderOverdue',eventId,orderId,mode:'auto'});
+ await f.mail.deliver(id,envelope);assert.equal(f.get(id).status,'skipped');assert.equal(f.calls.length,0);
+ await f.db.doc('bazaarMailPolicies/'+eventId).set({modes:{reminderOverdue:'off'}});
+ await assert.rejects(f.single('reminderOverdue'),{code:'failed-precondition'});
+});

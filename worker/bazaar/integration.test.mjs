@@ -317,6 +317,21 @@ test('Worker API with Firebase emulators preserves checkout, admin, inventory, e
   const previousReminder=(await scheduledJob.get()).data();
   assert.equal(previousReminder.sentAt,capturedReminder.sentAt);
   assert.deepEqual(previousReminder.sentSnapshot,capturedReminder.sentSnapshot);
+  // The new explicit post-deadline type uses its own template and outbox history.
+  await scheduledOrder.update({paymentDeadline:when(-60000)});
+  const overdueFields={...reminderFields,type:'reminderOverdue'};
+  const overduePreview=await admin('mailPreview',{eventId,type:'reminderOverdue',id:scheduledOrder.id,lang:'fr'});
+  assert.match(overduePreview.text,/La date limite de virement est dépassée/);
+  const overduePrepared=(await admin('mailManualPrepare',overdueFields)).recipients[0];
+  assert.equal(overduePrepared.jobId,scheduledOrder.id+'_reminderOverdue');
+  const overdueQueued=await admin('mailManualQueue',{...overdueFields,preparedJobIds:{[scheduledOrder.id]:overduePrepared.jobId}});
+  assert.equal(overdueQueued.recipients[0].jobId,overduePrepared.jobId);
+  assert.equal((await admin('mailJobAction',{eventId,id:overduePrepared.jobId,action:'sendNow',confirm:true})).status,'sent');
+  const afterDeadline=(await db.doc('bazaarOutbox/'+overduePrepared.jobId).get()).data();
+  assert.equal(afterDeadline.type,'reminderOverdue');
+  assert.match(afterDeadline.sentSnapshot.text,/dans les meilleurs délais/);
+  assert.equal((await scheduledJob.get()).data().sentAt,capturedReminder.sentAt);
+  assert.equal((await db.doc('bazaarOutbox/'+resend.jobId).get()).data().sentAt,repeated.sentAt);
   await scheduledOrder.delete();
   for (let i = 0; i < 4; i++) await admin('createManualOrder', { ...buyer, requestId: id(), source: 'phone', email: '' });
   const purchase = { eventId, vendor: '테스트 업체', revision: 0,

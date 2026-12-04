@@ -2,12 +2,13 @@ import {defaultMailCopy,renderOrderEmail} from '../../../../firebase-functions-b
 import {selectedMailCopy} from './mail-copy.mjs';
 import {matchesMailAudience} from './mail-audience.mjs';
 import { parisDeadline } from '../api';
-import {mailKinds,policyMode,manualMailKinds,canonicalMailKind} from '../../../../worker/bazaar/mail-policy.mjs';
+import {mailKinds,policyMode,manualMailKinds,canonicalMailKind,isReminderKind} from '../../../../worker/bazaar/mail-policy.mjs';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const types={receipt:'주문 접수',confirmed:'입금 확인',cancel:'주문 취소',bulkCancel:'미입금 취소',
   buyerCancel:'고객 주문 취소',adminCancel:'운영진 주문 취소',orderChanged:'주문 변경',additionalPayment:'추가 송금',refundCompleted:'환불 완료',partialRefund:'부분 취소·환불 안내',refundRequest:'반환 필요·RIB 등록 안내',
-  reminderFinal:'마감 안내',pickup:'수령 안내',other:'기타 안내',reminder3:'이전 3시간 알림',reported:'이전 송금 신고'};
+  reminderFinal:'송금 독촉 (기한 전)',reminderOverdue:'송금 독촉 (기한 후)',pickup:'수령 안내',other:'기타 안내',reminder3:'이전 3시간 알림',reported:'이전 송금 신고'};
+const mailTypeLabel=(kind,fr=false)=>fr&&isReminderKind(kind)?(kind==='reminderOverdue'?'Rappel de virement (échéance dépassée)':'Rappel de virement (avant échéance)'):(types[kind]||kind);
 const states={queued:'대기',delayed:'지연',sending:'발송 중',sent:'발송 접수',failed:'실패',skipped:'발송 제외',
   canceled:'대기 취소',manualReserved:'OVH 발송 준비',manualSent:'OVH 발송 기록'};
 const errors={'free-plan-limit':'무료 발송 한도', 'provider-limit':'Brevo 발송 제한',
@@ -27,7 +28,7 @@ function mailRows(messages,fr=false) {
     if(['sent','manualSent'].includes(m.status)&&['receipt','confirmed'].includes(m.type)&&!m.resendJobId)actions.push('resend');
     if(m.canCheckDelivery)actions.push('checkDelivery');
     const label=action=>action==='checkDelivery'?(fr?'Vérifier la remise':'전달 상태 확인'):action==='sendNow'?(m.status==='failed'?(fr?'Renvoyer maintenant':'즉시 재발송'):(fr?'Envoyer maintenant':'즉시 발송')):action==='resend'?(fr?'Renvoyer une copie':'재발송'):jobLabels[action];
-    return `<div class="modal-row"><span>${esc(types[m.type]||m.type)} · ${esc(states[m.status]||m.status)}
+    return `<div class="modal-row"><span>${esc(mailTypeLabel(m.type,fr))} · ${esc(states[m.status]||m.status)}
       ${timestamp?` · ${esc(parisDeadline(timestamp,'ko'))}`:''}${m.lastError?` · ${esc(errors[m.lastError]||m.lastError)}`:''}</span>
       ${['sent','manualSent'].includes(m.status)?'<p>'+esc(deliveryLabel(m.delivery,fr))+'</p>':''}
       ${m.sentSnapshot?'<details><summary>Message</summary><p>'+esc(m.sentSnapshot.to)+'</p><strong>'+esc(m.sentSnapshot.subject)+'</strong><pre>'+esc(m.sentSnapshot.text)+'</pre></details>':''}
@@ -72,7 +73,7 @@ export async function showOrderMail(id,target,eventId,request) {
     let requestId=null,selection=null,busy=false;
     const single=options.length?'<div class="modal-row"><strong>'+t('개별 이메일 즉시 발송 / 재발송','Envoi ou renvoi individuel immédiat')+'</strong>'+
       '<p>'+esc(manual.orderRef||'')+' · '+esc(manual.email)+'</p><label>'+t('메일 종류','Type de message')+' <select data-mail-kind>'+
-      options.map((option,index)=>'<option value="'+index+'">'+esc(types[option.kind]||option.kind)+(option.at?' · '+esc(parisDeadline(option.at,'ko')):'')+'</option>').join('')+
+      options.map((option,index)=>'<option value="'+index+'">'+esc(mailTypeLabel(option.kind,fr))+(option.at?' · '+esc(parisDeadline(option.at,'ko')):'')+'</option>').join('')+
       '</select></label><button type="button" class="btn neutral" data-single-mail>'+t('즉시 발송','Envoyer maintenant')+'</button></div>':'';
     target.innerHTML=`${latePayment==='posted'?'<p>늦은 입금 장부 반영 완료</p>':latePayment==='pending'?'<p>최종 대조 후 입금 검토 대상</p>':''}${single}${mailRows(messages,fr)||'<p>발송 내역 없음</p>'}<p data-mail-result role="status"></p>`;
     target.onclick=async event=>{
@@ -84,7 +85,7 @@ export async function showOrderMail(id,target,eventId,request) {
         if(button.hasAttribute('data-single-mail')){
           const index=Number(target.querySelector('[data-mail-kind]').value),option=options[index];
           if(!option)return;
-          const label=types[option.kind]||option.kind;
+          const label=mailTypeLabel(option.kind,fr);
           if(!confirm(t('이 수신자에게 해당 종류의 메일 1통을 발송합니다. 기존 발송 이력이 있으면 새 메일로 재발송합니다.','Envoyer un message de ce type à ce destinataire ? Un nouvel envoi sera créé si le message a déjà été envoyé.')+'\n'+manual.orderRef+' · '+manual.email+'\n'+label))return;
           if(selection!==index||!requestId){selection=index;requestId=crypto.randomUUID();}
           result=await request('mailSingleSend',{eventId,orderId:id,kind:option.kind,jobId:option.jobId||null,
@@ -115,7 +116,8 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     confirmed:t('입금 확인 및 주문 확정','Paiement reçu et commande confirmée'),
     buyerCancel:t('고객 주문 취소 안내','Annulation par le client'),
     adminCancel:t('운영진 주문 취소 안내','Annulation par l’association'),
-    reminderFinal:t('송금 독촉 안내','Rappel de virement'),
+    reminderFinal:t('송금 독촉 (기한 전)','Rappel de virement (avant échéance)'),
+    reminderOverdue:t('송금 독촉 (기한 후)','Rappel de virement (échéance dépassée)'),
     bulkCancel:t('최종 미입금 주문 취소 안내','Annulation pour non-paiement'),
     pickup:t('상품 수령 안내','Retrait des produits'),
     other:t('기타 공지','Autre annonce'),
@@ -132,7 +134,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
       const batch=ids.slice(i,i+30);
       const selectedJobs=Object.fromEntries(prepared.filter(row=>batch.includes(row.id)&&row.jobId).map(row=>[row.id,row.jobId]));
       const result=await action(name,{...options,ids:batch,
-        ...(options.type==='reminderFinal'&&name!=='mailManualPrepare'&&batch.every(id=>selectedJobs[id])?{preparedJobIds:selectedJobs}:{})});
+        ...(isReminderKind(options.type)&&name!=='mailManualPrepare'&&batch.every(id=>selectedJobs[id])?{preparedJobIds:selectedJobs}:{})});
       onResult(result.recipients,result.skipped||[]);
     }
   };
@@ -177,7 +179,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     return Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,templates[kind]?.[key]?.trim()||value]));
   }
   function sampleMail(kind,lang,override={}){
-    return renderOrderEmail({type:renderKind(kind),order:{lang,id:'preview',buyerToken:'preview-only',orderRef:'ASICC-PREVIEW',name:lang==='fr'?'Client exemple':'예시 주문자',totalCents:2350,items:[{titleKo:'예시 상품 A',titleFr:'Produit exemple A',qty:2,priceCents:900},{titleKo:'예시 상품 B',titleFr:'Produit exemple B',qty:1,priceCents:550}],paymentDeadline:event.raw?.transferCutoff},event:event.raw||{},site:location.origin,template:{...templates[kind],...override},change:kind==='refundCompleted'?{amountCents:550}:kind==='additionalPayment'?{amountCents:550}:['partialRefund','refundRequest'].includes(kind)?{requestId:'preview-only',previousTotalCents:4350,estimatedCents:2000,bankConfirmed:true,depositedCents:4350,canceledItems:[{titleKo:'예시 취소 상품',titleFr:'Article annulé exemple',qty:2,priceCents:1000}]}:{}});
+    return renderOrderEmail({type:renderKind(kind),order:{lang,id:'preview',buyerToken:'preview-only',orderRef:'ASICC-PREVIEW',name:lang==='fr'?'Client exemple':'예시 주문자',totalCents:2350,items:[{titleKo:'예시 상품 A',titleFr:'Produit exemple A',qty:2,priceCents:900},{titleKo:'예시 상품 B',titleFr:'Produit exemple B',qty:1,priceCents:550}],paymentDeadline:kind==='reminderOverdue'?new Date(Date.now()-86400000).toISOString():event.raw?.transferCutoff},event:event.raw||{},canReport:!(event.raw?.finalizedAt||event.raw?.reconciliationStartedAt||event.raw?.reconciledAt),site:location.origin,template:{...templates[kind],...override},change:kind==='refundCompleted'?{amountCents:550}:kind==='additionalPayment'?{amountCents:550}:['partialRefund','refundRequest'].includes(kind)?{requestId:'preview-only',previousTotalCents:4350,estimatedCents:2000,bankConfirmed:true,depositedCents:4350,canceledItems:[{titleKo:'예시 취소 상품',titleFr:'Article annulé exemple',qty:2,priceCents:1000}]}:{}});
   }
   function samplePreview(kind,override={}){
     return ['ko','fr'].map(lang=>{
@@ -201,7 +203,8 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     const target=form.querySelector('[data-manual-copy]');
     target.innerHTML='<fieldset class="field"><legend>'+t('발송 문구 선택','Choix du texte')+'</legend>'+
       ['default','custom'].map(mode=>'<label><input type="radio" name="manual-copy-mode" value="'+mode+'" '+(manualCopyMode===mode?'checked':'')+'> '+(mode==='default'?t('기본 발송 문구','Texte par défaut'):t('개별 발송 문구 (이번 발송에만)','Texte personnalisé (cet envoi uniquement)'))+'</label>').join('')+'</fieldset>'+
-      (kind==='reminderFinal'?'<p>'+t('미입금 주문은 이전에 독촉메일을 받았더라도 다시 발송할 수 있습니다. 각 발송은 별도 이력으로 남습니다.','Un rappel peut être renvoyé pour une commande impayée, même après un premier envoi. Chaque envoi est enregistré séparément.')+'</p>':'')+
+      (isReminderKind(kind)?'<p>'+t('미입금 주문은 이전에 독촉메일을 받았더라도 다시 발송할 수 있습니다. 각 발송은 별도 이력으로 남습니다.','Un rappel peut être renvoyé pour une commande impayée, même après un premier envoi. Chaque envoi est enregistré séparément.')+'</p>':'')+
+      (kind==='reminderOverdue'?'<p>'+t('개별 송금 기한이 이미 지난 미입금 주문만 표시합니다. 송금 신고·입금 확인·카드결제·부분 입금 주문은 제외합니다.','Seules les commandes impayées dont l’échéance individuelle est dépassée sont affichées. Les virements signalés, paiements confirmés, paiements par carte et paiements partiels sont exclus.')+'</p>':'')+
       '<p>'+ (custom?t('직접 수정한 문구가 선택한 주문자에게만 적용됩니다. 기본 양식은 변경되지 않습니다.','Le texte personnalisé ne s’applique qu’aux commandes sélectionnées. Le modèle reste inchangé.'):t('저장된 기본 양식으로 발송합니다.','Le modèle enregistré sera utilisé.'))+'</p>'+
       ['ko','fr'].map(lang=>{
         const suffix=lang==='ko'?'Ko':'Fr',subject='subject'+suffix,intro='intro'+suffix;
@@ -364,7 +367,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
   }
   function initManual() {
     body.querySelector('[data-mail-manual]').innerHTML=`<h3>${t('수동 발송 · Brevo 또는 OVH','Envoi manuel · Brevo ou OVH')}</h3><form data-manual-form class="form-grid">
-      <label class="field" hidden>안내 종류 ${select('type',['reminderFinal','bulkCancel','pickup','other','receipt','confirmed','buyerCancel','adminCancel'].map(kind=>[kind,kinds[kind]]))}</label>
+      <label class="field" hidden>안내 종류 ${select('type',['reminderFinal','reminderOverdue','bulkCancel','pickup','other','receipt','confirmed','buyerCancel','adminCancel'].map(kind=>[kind,kinds[kind]]))}</label>
       <label class="field">대상 ${select('audience',[['unpaid','미입금'],['valid','전체 유효 주문'],['confirmed','입금 확인'],['canceled','취소 주문']])}</label>
       <label><input name="excludeReported" type="checkbox" checked> 송금 신고 완료 제외</label>
       <label class="field" data-notice-label>기타 안내 제목 <input name="notice" maxlength="80"></label>
@@ -374,8 +377,8 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
       <div data-mail-prepared></div></form>`;
     const fields=body.querySelector('[data-manual-form]').elements;
     fields.type.addEventListener('change',()=>{
-      fields.audience.value=fields.type.value==='reminderFinal'?'unpaid':['bulkCancel','buyerCancel','adminCancel'].includes(fields.type.value)?'canceled':fields.type.value==='confirmed'?'confirmed':'valid';
-      fields.excludeReported.checked=fields.type.value==='reminderFinal';
+      fields.audience.value=isReminderKind(fields.type.value)?'unpaid':['bulkCancel','buyerCancel','adminCancel'].includes(fields.type.value)?'canceled':fields.type.value==='confirmed'?'confirmed':'valid';
+      fields.excludeReported.checked=isReminderKind(fields.type.value);
       manualCopyMode='default';renderManualAudience();displayManualCopy();
     });
     fields.audience.addEventListener('change',renderManualAudience);
@@ -386,7 +389,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
   function renderManualAudience(){
     const form=body.querySelector('[data-manual-form]');
     const fields=form.elements;
-    const eligible=orders.filter(order=>matchesMailAudience(order,fields.type.value,fields.audience.value,fields.excludeReported.checked));
+    const eligible=orders.filter(order=>matchesMailAudience(order,fields.type.value,fields.audience.value,fields.excludeReported.checked,event.raw));
     form.querySelector('[data-mail-order-rows]').innerHTML=eligible.map(o=>`<label class="modal-row"><input type="checkbox" name="ids" value="${esc(o.id)}" data-manual-order checked> <span class="mail-order-ref">${esc(o.ref)}</span><span class="mail-order-name">${esc(o.name)}</span><span class="mail-order-status" data-status="${esc(o.status)}">${esc(o.status)}</span></label>`).join('')||'<p style="padding:10px">'+t('조건에 맞는 주문이 없습니다.','Aucune commande correspondante.')+'</p>';
     syncManualSelection();
   }
@@ -404,6 +407,10 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     prepare.textContent=t('선택한 '+count+'건 발송 준비','Préparer '+count+' commande(s)');
     prepare.disabled=!count||prepared.length>0||pending;
     for(const input of [...boxes,form.elements.type,form.elements.audience,form.elements.excludeReported,form.elements.notice])input.disabled=prepared.length>0||pending;
+    if(form.elements.type.value==='reminderOverdue'){
+      form.elements.audience.disabled=true;
+      form.elements.excludeReported.disabled=true;
+    }
     form.querySelectorAll('[name="manual-copy-mode"],[data-manual-copy-field]').forEach(input=>input.disabled=pending);
   }
 

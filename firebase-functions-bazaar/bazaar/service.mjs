@@ -272,7 +272,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
   }
   function message(order,type,event={},template={},change={},options={}){
     return renderOrderEmail({order,type,event,template,change,site:siteUrl(),
-      canCancel:buyerCanCancel(options.liveEvent??event,order),testMode:pilot||(options.testMode??emailPreviewTest),pilot});
+      canCancel:buyerCanCancel(options.liveEvent??event,order),canReport:!locked(options.liveEvent??event),testMode:pilot||(options.testMode??emailPreviewTest),pilot});
   }
   const deliver = mailId => sendQueuedMail(mailId, message);
   async function bazaarPublic(req){
@@ -473,7 +473,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
     }
     if(op==='mailPreview'){
       const eventId=s(data.eventId),type=s(data.type);
-      if(!validEventId(eventId)||!['receipt','confirmed','buyerCancel','adminCancel','reminderFinal','bulkCancel','pickup','other','orderChanged','additionalPayment','refundCompleted','partialRefund','refundRequest'].includes(type))bad('이메일 미리보기 종류와 행사를 확인해 주세요.');
+      if(!validEventId(eventId)||!['receipt','confirmed','buyerCancel','adminCancel','reminderFinal','reminderOverdue','bulkCancel','pickup','other','orderChanged','additionalPayment','refundCompleted','partialRefund','refundRequest'].includes(type))bad('이메일 미리보기 종류와 행사를 확인해 주세요.');
       const [active,draft,archive]=await db.getAll(eventRef,eventDrafts.doc(eventId),eventArchives.doc(eventId));
       const event=active.data()?.eventId===eventId?active.data():draft.data()?.event||archive.data()?.event;
       if(!event)throw new HttpsError('not-found','해당 행사를 찾을 수 없습니다.');
@@ -482,7 +482,7 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
       if(id&&selected?.eventId!==eventId)bad('같은 행사의 주문만 선택할 수 있습니다.');
       const lang=data.lang==='fr'?'fr':'ko';
       const order={...(selected||{name:lang==='fr'?'Client exemple':'예시 주문자',orderRef:'ASICC-PREVIEW',totalCents:650,
-        items:[{titleKo:'예시 상품',titleFr:'Produit exemple',qty:1,priceCents:650}],paymentDeadline:personalTransferDeadline(now(),event)}),
+        items:[{titleKo:'예시 상품',titleFr:'Produit exemple',qty:1,priceCents:650}],paymentDeadline:type==='reminderOverdue'?new Date(Date.now()-86400000).toISOString():personalTransferDeadline(now(),event)}),
         id:'preview',buyerToken:'preview-only',lang,paymentHours:selected?.paymentHours??event.paymentHours??defaultPaymentHours};
       const tpl=Object.fromEntries(['subjectKo','subjectFr','introKo','introFr'].map(key=>[key,s(data.template?.[key]).slice(0,key.startsWith('subject')?150:2500)]));
       if(type==='other'&&Array.isArray(data.template?.fields))tpl.fields=data.template.fields.filter(field=>['event','order','items','total','pickup','deadline'].includes(field));

@@ -105,6 +105,7 @@ export function defaultMailCopy(type,lang){
     confirmed:[t('주문 확정 안내','Commande confirmée'),t('입금을 확인했습니다. 지정된 장소와 시간에 상품을 수령해 주세요.','Votre paiement a bien été reçu. Retrouvez ci-dessous les informations de retrait.'),'success'],
     reminder3:[t('송금 기한 안내','Rappel de paiement'),t('아직 송금 신고가 접수되지 않았습니다.','Votre virement n’a pas encore été signalé.'),'pending'],
     reminderFinal:[t('송금 기한 안내','Rappel de paiement'),t('송금 기한이 다가오고 있습니다. 송금 후 주문 페이지에서 알려 주세요.','La date limite approche. Une fois le virement effectué, signalez-le depuis votre commande.'),'pending'],
+    reminderOverdue:[t('송금 기한 경과 및 입금 요청','Rappel de paiement – échéance dépassée'),t('송금 기한이 지났으나 현재까지 입금이 확인되지 않았습니다. 아직 송금하지 않으셨다면 아래 계좌로 가능한 한 빨리 송금해 주시기 바랍니다. 이미 송금하셨다면 중복 송금하지 마시고 협회에 주문번호와 송금일을 알려 주세요.','La date limite de virement est dépassée et nous n’avons pas encore pu confirmer la réception de votre paiement. Si vous n’avez pas encore effectué le virement, merci de le faire dans les meilleurs délais aux coordonnées bancaires ci-dessous. Si vous avez déjà payé, ne faites pas de second virement ; veuillez nous communiquer la référence de votre commande et la date du virement.'),'pending'],
     additionalPayment:[t('추가 입금 안내','Complément de paiement'),t('변경된 주문의 추가 송금 금액을 확인해 주세요.','Veuillez vérifier le complément à verser pour votre commande.'),'pending'],
     refundRequest:[t('환불 및 RIB 등록 안내','Remboursement et enregistrement du RIB'),t('주문 변경 또는 초과 입금으로 반환할 금액이 확인되었습니다. 차액 환불을 위해 계좌정보를 등록해 주세요.','Un solde est à vous rembourser à la suite d’une modification de commande ou d’un trop-perçu. Veuillez enregistrer vos coordonnées bancaires.'),'pending'],
     partialRefund:[t('주문 부분 취소 및 환불 안내','Annulation partielle et remboursement'),t('주문하신 상품 중 일부가 취소되었습니다. 이용에 불편을 드려 죄송합니다. 아래 변경된 주문내역을 확인해 주세요.','Une partie de votre commande a été annulée. Nous vous prions de nous excuser pour la gêne occasionnée. Veuillez vérifier la commande mise à jour.'),'pending'],
@@ -118,7 +119,7 @@ export function defaultMailCopy(type,lang){
   })[type]||[t('바자회 안내','Informations sur la vente solidaire'),t('주문 관련 안내를 확인해 주세요.','Retrouvez les informations relatives à votre commande.'),'navy'];
 }
 
-export function renderOrderEmail({order,type,event={},template={},change={},site,canCancel=false,testMode=false,pilot=false}){
+export function renderOrderEmail({order,type,event={},template={},change={},site,canCancel=false,canReport=true,testMode=false,pilot=false}){
   const lang=order.lang==='fr'?'fr':'ko',t=(ko,fr)=>lang==='fr'?fr:ko;
   const eventName=t(event.nameKo,event.nameFr)||event.nameKo||event.nameFr||'';
   const [defaultTitle,introDefault,tone]=defaultMailCopy(type,lang);
@@ -138,6 +139,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
     confirmed:[t('확정 주문 확인하기','Voir ma commande confirmée')],
     reminder3:[t('주문내역 확인하기','Voir ma commande')],
     reminderFinal:[t('주문내역 확인하기','Voir ma commande')],
+    reminderOverdue:[t('주문내역 확인하기','Voir ma commande')],
     additionalPayment:[t('추가 입금 내역 확인하기','Voir le complément à verser')],
     refundRequest:[t('주문내역 확인하기','Voir ma commande')],
     partialRefund:[t('변경된 주문내역 확인하기','Voir la commande mise à jour')],
@@ -152,11 +154,11 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   };
   const view=viewLabels[type]?[viewLabels[type][0],url.href]:null;
   const receipt=type==='receipt';
-  const reminders=['reminder3','reminderFinal'].includes(type);
+  const reminders=['reminder3','reminderFinal','reminderOverdue'].includes(type);
   const balance=type==='additionalPayment';
   const pending=!(order.transferReportedAt||order.bankConfirmedAt||order.canceledAt);
-  const report=pending&&(receipt||reminders)?[t('송금 완료 알리기','Signaler mon virement'),anchor('report')]:null;
-  const cancel=report&&canCancel?[t('주문 취소하기','Annuler ma commande'),anchor('cancel')]:null;
+  const report=pending&&(receipt||reminders)&&(type!=='reminderOverdue'||canReport)?[t('송금 완료 알리기','Signaler mon virement'),anchor('report')]:null;
+  const cancel=report&&canCancel&&type!=='reminderOverdue'?[t('주문 취소하기','Annuler ma commande'),anchor('cancel')]:null;
   const notice=type==='other';
   const choice=field=>!notice||template.fields?.includes(field);
   const items=order.items||[];
@@ -164,7 +166,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const amountTitle=shortage?t('정산 대상 금액','Montant facturé'):t('총 주문 금액','Total de la commande');
   const paymentTitle=t('송금 정보','Coordonnées bancaires');
   const pickupTitle=t('상품 수령 안내','Retrait de la commande');
-  const deadlineTitle=t('송금 마감','Date limite de virement');
+  const deadlineTitle=type==='reminderOverdue'?t('기존 송금 기한','Échéance initiale'):t('송금 마감','Date limite de virement');
   const deadline=formatParisPaymentDeadline(order.paymentDeadline||event.transferCutoff,lang);
   const plain=[...(testNotice?[testNotice,'']:[]),title,choice('event')?eventName:undefined,intro].filter(line=>line!==undefined);
   const body=[];
@@ -191,6 +193,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
     :type==='refundPending'?t('환불 처리 중','Remboursement en cours')
     :type==='refundCompleted'?t('환불 완료','Remboursement effectué')
     :type==='pickupCompleted'?t('수령 완료','Commande retirée')
+    :type==='reminderOverdue'?t('송금 기한 초과','Paiement en retard')
     :receipt||reminders||balance?t('송금 대기 중','En attente de virement'):'';
   if(choice('order')){
     const labels=[t('주문번호','Référence de commande'),t('주문자','Nom')];
@@ -263,7 +266,11 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const actions=actionTable({view,report,cancel});
   if(actions)body.push(section('',actions));
   for(const action of [report,view,cancel].filter(Boolean))plain.push('',action[0]+': '+action[1]);
-  if(receipt||reminders)addNotes(t('송금 시 유의사항','Conseils pour votre virement'),
+  if(type==='reminderOverdue')addNotes(t('송금 시 유의사항','Conseils pour votre virement'),[
+    t('신속한 입금 확인을 위해 즉시 계좌이체를 권장합니다.','Pour faciliter la confirmation de votre paiement, nous recommandons le virement instantané.'),
+    canReport?t('송금 후 주문 페이지에서 송금 완료를 알려 주세요.','Une fois le virement effectué, signalez-le depuis votre page de commande.'):t('송금 후 협회에 주문번호와 송금일을 알려 주세요.','Après le virement, communiquez à l’association la référence de commande et la date du virement.')
+  ],true);
+  else if(receipt||reminders)addNotes(t('송금 시 유의사항','Conseils pour votre virement'),
     paymentGuidance(lang,order.paymentHours??event.paymentHours??defaultPaymentHours).slice(1,5),true);
   if(['receipt','confirmed','reminderFinal','pickup'].includes(type)||notice&&choice('pickup')){
     addFacts(pickupTitle,[...parisPickup(event.pickupAt,lang,event.pickupEndAt),[t('수령 장소','Lieu'),event.pickupPlace],
