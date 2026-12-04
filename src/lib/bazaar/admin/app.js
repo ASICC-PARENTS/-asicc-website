@@ -11,6 +11,7 @@ import {displayIban,validRefundIban} from '../../../../firebase-functions-bazaar
 import {orderIntakeLocked,orderIntakeState} from '../../../../firebase-functions-bazaar/bazaar/order-intake.mjs';
 import {evidenceControls} from './evidence';
 import {mountPickup} from './pickup';
+import {renderInventory} from './pickup-inventory.js';
 import {replacementPicker,bindReplacementPicker,readReplacementPicker} from './replacement-picker.js';
 
 (function(){'use strict';
@@ -23,7 +24,11 @@ if(pilotMode){
 const page=root.dataset.page,fr=root.dataset.lang==='fr',$=s=>root.querySelector(s),app=$('#app');
 observeAdminLocale(root,fr);
 bindStorageLabels(root);
-const adminText=value=>fr?translateAdminText(String(value??'')):String(value??'');
+const adminText=value=>{
+ const message=String(value??'');
+ if(message.includes('픽업 → 입고량 / 재고 관리에서 확인해 주세요.'))return fr?'Stock disponible insuffisant ou réception non confirmée. Vérifiez le menu Réceptions et stock.':message.replace('픽업 → 입고량 / 재고 관리','입고·재고관리 메뉴');
+ return fr?translateAdminText(message):message;
+};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>(Number(n)||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
 const clone=x=>structuredClone(x);
@@ -206,7 +211,7 @@ function refreshIntakeHeader(event=selectedEvent(),force=false){
   head.outerHTML=eventHead(event,head.dataset.eventSummary==='true');
 }
 window.setInterval(()=>refreshIntakeHeader(),1000);
-function tabs(){return '<nav class="tabs" aria-label="'+adminText('관리 탭')+'"><a href="'+link('products')+'" class="'+(page==='products'?'active':'')+'">제품관리</a><a href="'+link('orders')+'" class="'+(page==='orders'?'active':'')+'">주문관리</a><a href="'+link('settlement')+'" class="'+(page==='settlement'?'active':'')+'">정산관리</a>'+ (selectedEvent()?.status!=='draft'?'<a href="'+link('pickup')+'" class="'+(page==='pickup'?'active':'')+'">'+language('픽업관리','Retraits')+'</a>':'')+'</nav>'}
+function tabs(){return '<nav class="tabs" aria-label="'+adminText('관리 탭')+'"><a href="'+link('products')+'" class="'+(page==='products'?'active':'')+'">제품관리</a><a href="'+link('orders')+'" class="'+(page==='orders'?'active':'')+'">주문관리</a><a href="'+link('settlement')+'" class="'+(page==='settlement'?'active':'')+'">정산관리</a>'+ (selectedEvent()?.status!=='draft'?'<a href="'+link('inventory')+'" class="'+(page==='inventory'?'active':'')+'">'+language('입고·재고관리','Réceptions et stock')+'</a><a href="'+link('pickup')+'" class="'+(page==='pickup'?'active':'')+'">'+language('픽업관리','Retraits')+'</a>':'')+'</nav>'}
 function banner(msg,cls=''){return '<div class="notice '+cls+'">'+msg+'</div>'}
 function modal(title,caption,body,foot){$('#modal-title').textContent=adminText(title);$('#modal-caption').textContent=adminText(caption||'');$('#modal-body').innerHTML=body;$('#modal-foot').innerHTML=foot||'<button class="btn neutral" data-action="close">닫기</button>';const footer=$('#modal-foot');const primary=[...footer.children].filter(el=>el.matches('.primary'));footer.prepend(...primary);$('#modal').hidden=false;if($('#column-list'))enableColumnDrag();}
 const modalWrap=$('#modal'),modalPanel=modalWrap.querySelector('.modal'),modalHandle=modalPanel.querySelector('.modal-h');
@@ -1598,6 +1603,27 @@ function rerender(){
   else {renderOrders();applyColumns();restoreSheet();app.querySelector('.tabbody')?.insertAdjacentHTML('afterbegin',orderViewTabs());}
   app.querySelector('.tabbody')?.insertAdjacentHTML('afterbegin','<div class="actions" style="justify-content:flex-end;margin-bottom:8px"><button type="button" class="btn neutral" data-action="refresh-orders">'+language('주문 목록 새로고침','Actualiser la liste des commandes')+'</button></div>');
   const ev=selectedEvent();const bar=document.createElement('div');bar.className='footbar';bar.innerHTML='<div class="actions"><button class="btn neutral" data-action="refresh-orders">새로고침</button><button class="btn neutral" data-action="csv-orders">주문 CSV 다운로드</button><button class="btn neutral" data-action="order-list-excel">'+language('주문 목록 Excel','Commandes (Excel)')+'</button></div>'+(canReconcile()&&ev.status!=='draft'&&!ev.raw.reconciledAt?'<button class="btn danger" data-action="finalize-unpaid">최종 입금 대조 · 미입금 일괄 취소</button>':'');app.querySelector('.tabbody').append(bar);
+ }
+ if(page==='inventory'){
+  app.innerHTML=eventHead()+tabs()+'<section class="tabbody" id="inventory-panel"></section>';
+  const panel=app.querySelector('#inventory-panel'),eventId=selectedEvent().id;
+  if(selectedEvent()?.status==='draft'){panel.textContent=language('발행된 행사만 입고를 관리할 수 있습니다.','Seuls les événements publiés peuvent être gérés.');return;}
+  const refreshInventory=async supplier=>{
+   panel.innerHTML='<p role="status">'+language('입고·재고 장부 불러오는 중…','Chargement des réceptions et du stock…')+'</p>';
+   try{
+    const book=await request('replacementStock',{eventId,inventoryDetails:true});
+    if(!panel.isConnected||selectedEvent()?.id!==eventId)return;
+    const orders=store.orders.map(o=>({id:o.id,ref:o.ref,name:o.name}));
+    renderInventory(panel,{book,orders,fr,operator:bazaarAuth.currentUser?.displayName||'',request,eventId,supplier,onSaved:async active=>{
+     notifyOrderCorrection(eventId);await refreshInventory(active);
+    },onRefresh:refreshInventory});
+   }catch(error){
+    if(!panel.isConnected)return;
+    panel.innerHTML='<p class="notice warning" role="alert">'+esc(error.message)+'</p><button class="btn neutral" id="inventory-retry">'+language('다시 불러오기','Réessayer')+'</button>';
+    panel.querySelector('#inventory-retry').onclick=()=>refreshInventory(supplier);
+   }
+  };
+  void refreshInventory();return;
  }
  if(page==='pickup'){
   app.innerHTML=eventHead()+tabs()+'<section class="tabbody" id="pickup-panel"></section>';

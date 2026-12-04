@@ -98,3 +98,11 @@
 .pickup-inventory-sheet .stock-negative{color:#a72935;font-weight:700}
 .pickup-inventory-new{border:1px solid #ccc;padding:12px;border-radius:10px;margin:12px 0}
 .pickup-inventory-new label{display:block;margin:8px 0}
+
+/* Independent inventory screen: supplier confirmation remains distinct from stock balance. */
+.inventory-suppliers{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:12px 0 20px}
+.inventory-supplier{display:flex;flex-direction:column;align-items:flex-start;gap:6px;border:1px solid #d6d0cc;border-radius:12px;padding:12px;background:white;color:inherit;text-align:left;cursor:pointer}
+.inventory-supplier.active{border:2px solid #81364d;background:#fcf5f7;box-shadow:0 0 0 1px #81364d}
+.inventory-supplier-status{font-size:.86rem;color:#765416}.inventory-supplier-status.complete,.stock-positive{color:#205d37}.inventory-supplier-status.none{color:#666}
+.inventory-supplier .stock-negative{color:#a72935;font-weight:600}.inventory-selected-heading{margin-top:16px}
+@media(max-width:600px){.inventory-suppliers{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.inventory-supplier{padding:9px;min-width:0;overflow-wrap:anywhere}.inventory-supplier-status{font-size:.78rem}}
