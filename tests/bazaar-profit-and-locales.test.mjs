@@ -194,7 +194,7 @@ test('pickup displays and exports final quantities without historical-only lines
   let excel,correction,dialog,saveAttempts=0,rejectSave=true,refreshFails=false;
   const XLSX={utils:{book_new:()=>({}),aoa_to_sheet:data=>data,book_append_sheet:(_b,s)=>{excel=s;}},writeFile(){}};
   const request=async(op,data)=>{
-   if(op==='pickupList'){if(refreshFails)throw Error('Fixture refresh unavailable');return {orders:rows};}
+   if(op==='pickupList'){if(refreshFails)throw Error('Fixture refresh unavailable');return {orders:rows,stock:[]};}
    if(op==='pickupCorrect'){
     saveAttempts++;
     if(rejectSave)throw Error('Fixture server rejection');
