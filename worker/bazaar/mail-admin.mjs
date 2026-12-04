@@ -1,5 +1,5 @@
 import {mailKinds,policyMode} from './mail-policy.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { BazaarError } from '../../firebase-functions-bazaar/bazaar/service.mjs';
 import { eligibleReminder, mailFields, manualReminderEvent, manualReminderWindow } from './mail.mjs';
 import {balanceRefundRequest,partialRefundRef} from '../../firebase-functions-bazaar/bazaar/partial-refunds.mjs';
@@ -16,6 +16,9 @@ const mailOrder = ref => ref.orderBy('__name__');
 const now = () => new Date().toISOString();
 const bad = message => new BazaarError('invalid-argument',message);
 const conflict = message => new BazaarError('failed-precondition',message);
+const wasSent=record=>!!(record&&(record.sentAt||record.manualSentAt||['sent','manualSent'].includes(record.status)));
+const inProgress=record=>!!(record&&['queued','delayed','sending','manualReserved'].includes(record.status));
+
 
 function formatJob(doc,order,mail){
   const data=doc.data();
@@ -69,7 +72,7 @@ export function createMailAdmin(db,mail) {
   const schedules=db.collection('bazaarMailSchedules');
   const eventRef=id=>db.doc(`bazaarEventProjects/${id}`);
 
-  function finishManual(tx,job,order,completed) {
+  function finishManual(tx,job,order,completed,base=null) {
     const record=job.data();
     if(completed){
       tx.update(job.ref,{status:'manualSent',manualSentAt:now(),payload:null});
@@ -77,6 +80,10 @@ export function createMailAdmin(db,mail) {
     }else if(record.manualPreviousStatus){
       tx.update(job.ref,{status:record.manualPreviousStatus,dueAt:record.manualPreviousDueAt??null,manualBy:null});
     }else{
+      // Releasing an unsent reminder reservation must not leave the prior
+      // sent record pointing to a nonexistent retry.
+      if(record.type==='reminderFinal'&&record.resendOf&&base?.id===record.resendOf&&base.data()?.resendJobId===job.id)
+        tx.update(base.ref,{resendJobId:record.manualPreviousResendJobId??null});
       tx.delete(job.ref);
     }
   }
@@ -392,7 +399,7 @@ export function createMailAdmin(db,mail) {
           throw conflict('미입금 상태의 유효한 행사 주문만 독촉할 수 있습니다.');
         tx.update(ref,{...fields,providerKey:record.providerKey??fields.providerKey,mode:'manual',eventId,requestedAt,manualBy:uid,
           deliveryUncertain:false,lastError:null,firstAttemptAt:null,sendingUntil:null,
-          ...(kind==='reminderFinal'?{manualLateReminder:!manualReminderWindow(order,reminderEvent,Date.now())}:{}),
+          ...(kind==='reminderFinal'?{manualReminderSelected:true,manualLateReminder:!manualReminderWindow(order,reminderEvent,Date.now())}:{}),
           ...(status==='failed'?{retryBy:uid,retryAt:requestedAt,retryHistory:[...(record.retryHistory||[]),
             {at:requestedAt,by:uid,reason:record.lastError||null}]}:{})});
         return data.id;
@@ -413,7 +420,9 @@ export function createMailAdmin(db,mail) {
         if(order?.eventId!==eventId)throw conflict('행사가 일치하지 않습니다.');
         if(data.action==='completeManual'||data.action==='releaseManual'){
           if(record.status!=='manualReserved'||record.manualBy!==uid)throw conflict('이 계정에서 준비 중인 OVH 메일만 처리할 수 있습니다.');
-          finishManual(tx,job,order,data.action==='completeManual');
+          const base=data.action==='releaseManual'&&record.type==='reminderFinal'&&record.resendOf
+            ?await tx.get(outbox.doc(record.resendOf)):null;
+          finishManual(tx,job,order,data.action==='completeManual',base);
         }else if(data.action==='cancel'){
           if(!['queued','delayed'].includes(record.status)||record.deliveryUncertain)throw conflict('안전하게 취소할 수 있는 대기 메일만 선택해 주세요.');
           tx.update(ref,{status:'canceled',dueAt:null,urgentDueAt:null,canceledBy:uid,canceledAt:now()});
@@ -438,6 +447,9 @@ export function createMailAdmin(db,mail) {
       const key=notice?`other-${createHash('sha256').update(notice).digest('hex').slice(0,16)}`:['buyerCancel','adminCancel'].includes(type)?'cancel':type;
       const jobType=key==='cancel'?'cancel':type;
       const ids=[...new Set(data.ids)];
+      const exactJobs=type==='reminderFinal'&&data.preparedJobIds!=null?data.preparedJobIds:null;
+      if(exactJobs!==null&&(typeof exactJobs!=='object'||Array.isArray(exactJobs)||
+        ids.some(id=>!mailPattern.test(exactJobs[id]??''))))throw bad('준비된 독촉메일 기록을 확인해 주세요.');
       const queueManual=op==='mailManualQueue';
       const opening=op==='mailManualPrepare'||queueManual;
       const template=Object.fromEntries(['subjectKo','subjectFr','introKo','introFr'].map(key=>[key,String(data.override?.[key]??'').trim().slice(0,key.startsWith('subject')?150:2500)]).filter(([,value])=>value));
@@ -446,34 +458,61 @@ export function createMailAdmin(db,mail) {
         if(opening&&policyMode((await tx.get(policyRef)).data(),type)==='off')throw conflict('이 이메일은 발송이 꺼져 있습니다.');
         const active=type==='reminderFinal'&&opening?(await tx.get(eventRef(eventId))).data():null;
         if(type==='reminderFinal'&&opening&&!manualReminderEvent({eventId},active))throw conflict('발행되었거나 종료된 행사의 주문만 독촉할 수 있습니다.');
-        const rows=await Promise.all(targets.map(async target=>({order:(await tx.get(target.order)).data(),job:await tx.get(target.job)})));
+        // Read every base and latest retry before writing; an explicit second
+        // reminder uses its own outbox record rather than replacing sent history.
+        const rows=await Promise.all(targets.map(async target=>{
+          const [orderSnap,base]=await Promise.all([tx.get(target.order),tx.get(target.job)]);
+          const order=orderSnap.data(),record=base.data();
+          let job=base,newChild=false;
+          if(type==='reminderFinal'&&wasSent(record)){
+            const latest=record.resendJobId?await tx.get(outbox.doc(record.resendJobId)):null;
+            const previous=latest?.data();
+            if(op==='mailManualPrepare'&&(!previous||(!previous.deliveryUncertain&&!inProgress(previous)))){
+              const ref=outbox.doc(orderSnap.id+'_reminder_retry_'+randomUUID().replaceAll('-',''));
+              job={id:ref.id,ref,data:()=>undefined};
+              newChild=true;
+            }else if(latest?.exists)job=latest;
+          }
+          return {order,base,job,newChild};
+        }));
         const recipients=[],skipped=[];
-        for(const {order,job} of rows){
+        for(const {order,base,job,newChild} of rows){
           if(order?.eventId!==eventId)continue;
           if(opening&&type==='reminderFinal'&&!manualReminderEvent(order,active))continue;
-          const stored=job.data();
+          const stored=job.data(),original=base.data();
+          if(exactJobs&&exactJobs[order.id]!==job.id){skipped.push({id:order.id,reason:'reservation-changed'});continue;}
+          if(type==='reminderFinal'&&[original,stored].some(record=>record&&(record.orderId!==order.id||record.type!=='reminderFinal'||record.eventId&&record.eventId!==eventId))){
+            skipped.push({id:order.id,reason:'reservation-changed'});continue;
+          }
           if(op==='mailManualPrepare'){
             const reason=!matchesManual(order,eventId,type,audience,data.excludeReported!==false)?'audience-mismatch':
-              order.reminderFinalAt&&type==='reminderFinal'?'already-sent':
-              stored?.deliveryUncertain?'delivery-uncertain':
-              ['sending','manualSent','sent'].includes(stored?.status)||stored?.sentAt?'already-sent-or-sending':
-              stored?.status==='manualReserved'&&stored.manualBy!==uid?'reserved-by-other':null;
+              stored?.deliveryUncertain||type==='reminderFinal'&&original?.deliveryUncertain?'delivery-uncertain':
+              stored?.status==='manualReserved'&&stored.manualBy!==uid?'reserved-by-other':
+              type==='reminderFinal'&&stored?.mode==='manual'&&['queued','delayed','sending'].includes(stored?.status)?'pending-existing':
+              ['sending','manualSent','sent'].includes(stored?.status)||stored?.sentAt?'already-sent-or-sending':null;
             if(reason){skipped.push({id:order.id,reason});continue;}
-            if(stored?.status!=='manualReserved')tx.set(job.ref,{
-              orderId:order.id,eventId,type:jobType,notice,createdAt:stored?.createdAt??now(),
-              status:'manualReserved',manualBy:uid,dueAt:null,urgentDueAt:null,
-              manualPreviousStatus:stored?.status??null,manualPreviousDueAt:stored?.dueAt??null
-            },{merge:true});
-            recipients.push({id:order.id,email:order.email});
+            if(stored?.status!=='manualReserved'){
+              const reservation={orderId:order.id,eventId,type:jobType,notice,createdAt:stored?.createdAt??now(),
+                status:'manualReserved',manualBy:uid,dueAt:null,urgentDueAt:null,
+                manualPreviousStatus:stored?.status??null,manualPreviousDueAt:stored?.dueAt??null};
+              if(newChild){
+                tx.create(job.ref,{...reservation,resendOf:base.id,manualPreviousResendJobId:original.resendJobId??null});
+                tx.update(base.ref,{resendJobId:job.id});
+              }else tx.set(job.ref,reservation,{merge:true});
+            }
+            recipients.push({id:order.id,jobId:job.id,email:order.email});
           }else if(queueManual&&stored?.status==='manualReserved'&&stored.manualBy===uid){
-            if(!matchesManual(order,eventId,type,audience,data.excludeReported!==false)||type==='reminderFinal'&&order.reminderFinalAt)continue;
-            const requestedAt=now();
-            tx.update(job.ref,{...mailFields(jobType,requestedAt),status:'queued',mode:'manual',requestedAt,template,
-              ...(type==='reminderFinal'?{manualLateReminder:!manualReminderWindow(order,active,Date.now())}:{}),
+            if(!matchesManual(order,eventId,type,audience,data.excludeReported!==false))continue;
+            const requestedAt=now(),fields=mailFields(jobType,requestedAt);
+            tx.update(job.ref,{...fields,status:'queued',mode:'manual',requestedAt,template,
+              ...(type==='reminderFinal'?{providerKey:stored.providerKey??fields.providerKey,manualReminderSelected:true,manualLateReminder:!manualReminderWindow(order,active,Date.now())}:{}),
               manualPreviousStatus:null,manualPreviousDueAt:null});
             recipients.push({id:order.id,jobId:job.id});
+          }else if(queueManual&&exactJobs&&stored?.mode==='manual'&&stored.manualBy===uid&&(wasSent(stored)||['queued','delayed','sending'].includes(stored.status))){
+            // An acknowledged/retried queue request refers to the same job, never a new message.
+            recipients.push({id:order.id,jobId:job.id});
           }else if(!queueManual&&stored?.status==='manualReserved'&&stored.manualBy===uid){
-            finishManual(tx,job,order,op==='mailManualComplete');
+            finishManual(tx,job,order,op==='mailManualComplete',base);
             recipients.push({id:order.id});
           }
         }

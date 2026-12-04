@@ -18,7 +18,8 @@ function memoryDb(initial={}) {
         const writes=[];
         const tx={get:async ref=>snapshot(ref),set:(ref,value,options)=>writes.push(()=>write(ref.path,value,options?.merge)),
           update:(ref,value)=>writes.push(()=>{assert(values.has(ref.path));write(ref.path,value,true);}),
-          create:(ref,value)=>writes.push(()=>{assert(!values.has(ref.path));write(ref.path,value,false);})};
+          create:(ref,value)=>writes.push(()=>{assert(!values.has(ref.path));write(ref.path,value,false);}),
+          delete:ref=>writes.push(()=>values.delete(ref.path))};
         const response=await fn(tx);for(const apply of writes)apply();return response;
       });tail=result.catch(()=>{});return result;
     }};
@@ -231,11 +232,87 @@ test('bulk manual reminder on closed, reconciled event delivers overdue unpaid o
  assert.deepEqual(f.db.values.get('bazaarEventProjects/'+eventId+'/products/product'),{soldQty:7});
  assert.deepEqual(f.db.values.get('bazaarEventFinancials/'+eventId),{expenses:[]});
  const again=await manager.admin('mailManualPrepare',params,'test-admin',envelope);
- assert.equal(again.recipients.length,0);assert.equal(again.skipped[0].reason,'already-sent');
+ assert.equal(again.recipients.length,1);assert.notEqual(again.recipients[0].jobId,queued.recipients[0].jobId);
+ assert.equal(f.calls.length,1,'Preparing another reminder must not send it');
+ await manager.admin('mailManualRelease',{...params,ids:[orderId],preparedJobIds:{[orderId]:again.recipients[0].jobId}},'test-admin',envelope);
  assert.equal(f.get(anotherJob).status,'queued');
  assert.deepEqual(f.db.values.get('bazaarOrders/'+anotherOrder),paid);
  await f.db.doc('bazaarEventProjects/'+eventId).set({...event,status:'draft'});
  await assert.rejects(manager.admin('mailManualPrepare',params,'test-admin',envelope),{code:'failed-precondition'});
+});
+
+test('legacy reminder timestamp without any actual mail record does not prevent manual prepare or delivery',async()=>{
+ const f=fixture(),path='bazaarOrders/'+orderId,id=orderId+'_reminderFinal';
+ const oldStamp=when(-300000);
+ await f.db.doc(path).set({reminderFinalAt:oldStamp},{merge:true});
+ await f.db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',transferCutoff:when(-1000)});
+ assert.equal(f.get(id),undefined);
+ const manager=createMailAdmin(f.db,f.mail);
+ const params={eventId,type:'reminderFinal',audience:'unpaid',ids:[orderId]};
+ const prepared=await manager.admin('mailManualPrepare',params,'test-admin',envelope);
+ assert.equal(prepared.recipients[0].jobId,id);
+ assert.equal(f.calls.length,0);assert.equal(f.db.values.get(path).reminderFinalAt,oldStamp);
+ const exact={...params,preparedJobIds:{[orderId]:id}};
+ assert.equal((await manager.admin('mailManualQueue',exact,'test-admin',envelope)).recipients[0].jobId,id);
+ assert.equal(f.get(id).manualReminderSelected,true);
+ // Test the queued scheduler route itself, not just immediate dispatch, with a stale marker.
+ await f.mail.deliver(id,envelope);
+ assert.equal(f.get(id).status,'sent');assert.equal(f.calls.length,1);
+ assert.equal((await f.mail.status(orderId)).filter(row=>row.type==='reminderFinal'&&row.status==='sent').length,1);
+ const {reminderFinalAt,...rest}=f.db.values.get(path);
+ assert.notEqual(reminderFinalAt,oldStamp);assert.deepEqual(rest,originalOrder);
+ assert.equal(f.get(anotherJob).status,'queued');
+});
+
+test('each deliberately repeated reminder has a new record; simultaneous prepares and queue retries reuse the current reservation',async()=>{
+ const f=fixture(),path='bazaarOrders/'+orderId,base=orderId+'_reminderFinal';
+ await f.db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',transferCutoff:when(-1000)});
+ const prior={...mailFields('reminderFinal',null),eventId,orderId,type:'reminderFinal',status:'sent',sentAt:when(-100000),providerId:'original',sentSnapshot:{subject:'First reminder',text:'Original'}};
+ await f.db.doc('bazaarOutbox/'+base).set(prior);
+ await f.db.doc(path).set({reminderFinalAt:when(-100000)},{merge:true});
+ const manager=createMailAdmin(f.db,f.mail);
+ const params={eventId,type:'reminderFinal',audience:'unpaid',ids:[orderId]};
+ const call=(op,extra={},uid='test-admin')=>manager.admin(op,{...params,...extra},uid,envelope);
+ const [p,q]=await Promise.all([call('mailManualPrepare'),call('mailManualPrepare')]);
+ const id=p.recipients[0].jobId;assert.notEqual(id,base);assert.equal(q.recipients[0].jobId,id);
+ assert.equal((await call('mailManualPrepare',{},'other-admin')).skipped[0].reason,'reserved-by-other');
+ assert.equal(f.get(id).resendOf,base);assert.equal(f.calls.length,0);
+ await assert.rejects(f.single('reminderFinal'),{code:'failed-precondition'});
+ const exact={preparedJobIds:{[orderId]:id}};
+ const queued=await call('mailManualQueue',exact);assert.equal(queued.recipients[0].jobId,id);
+ assert.equal((await call('mailManualQueue',exact)).recipients[0].jobId,id);
+ assert.equal((await call('mailManualPrepare')).skipped[0].reason,'pending-existing');
+ const result=await manager.admin('mailJobAction',{eventId,id,action:'sendNow',confirm:true},'test-admin',envelope);
+ assert.equal(result.status,'sent');assert.equal(f.calls.length,1);
+ assert.equal((await manager.admin('mailJobAction',{eventId,id,action:'sendNow',confirm:true},'test-admin',envelope)).status,'sent');assert.equal(f.calls.length,1);
+ const {resendJobId,...baseRecord}=f.get(base);assert.equal(resendJobId,id);assert.deepEqual(baseRecord,prior);
+ assert.notEqual(f.get(id).providerKey,f.get(base).providerKey);
+ const next=(await call('mailManualPrepare')).recipients[0].jobId;
+ assert.notEqual(next,id);
+ assert.equal((await call('mailManualQueue',exact)).skipped[0].reason,'reservation-changed');
+ assert.equal(f.get(next).status,'manualReserved');
+ // A new OVH completion records a separate history entry (not a Brevo call).
+ await call('mailManualComplete',{preparedJobIds:{[orderId]:next}});
+ assert.equal(f.get(next).status,'manualSent');assert.equal(f.get(id).status,'sent');assert.equal(f.calls.length,1);
+ assert.equal((await f.mail.status(orderId)).filter(row=>row.type==='reminderFinal'&&['sent','manualSent'].includes(row.status)).length,3);
+ const reserved=(await call('mailManualPrepare')).recipients[0].jobId;
+ await call('mailManualRelease',{preparedJobIds:{[orderId]:reserved}});
+ assert.equal(f.get(reserved),undefined);assert.equal(f.get(base).resendJobId,next);assert.equal(f.get(base).sentAt,prior.sentAt);assert.equal(f.get(id).status,'sent');assert.equal(f.get(next).status,'manualSent');
+ assert.equal(f.calls.length,1);
+ const {reminderFinalAt,...rest}=f.db.values.get(path);assert.deepEqual(rest,originalOrder);
+ assert.equal(f.get(anotherJob).status,'queued');
+});
+
+test('uncertain or in-progress repeat delivery remains blocked; no extra reminder is prepared or sent',async()=>{
+ for(const patch of [{status:'sending'},{status:'failed',deliveryUncertain:true},{status:'delayed',mode:'manual'}]){
+   const f=fixture(),base=orderId+'_reminderFinal',child=orderId+'_repeat_123456789';
+   await f.db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',transferCutoff:when(-1000)});
+   await f.db.doc('bazaarOutbox/'+base).set({eventId,orderId,type:'reminderFinal',status:'sent',sentAt:when(-1000),resendJobId:child});
+   await f.db.doc('bazaarOutbox/'+child).set({eventId,orderId,type:'reminderFinal',mode:'manual',...patch});
+   const manager=createMailAdmin(f.db,f.mail);
+   const result=await manager.admin('mailManualPrepare',{eventId,type:'reminderFinal',audience:'unpaid',ids:[orderId]},'test-admin',envelope);
+   assert.equal(result.recipients.length,0);assert.equal(f.get(base).resendJobId,child);assert.equal(f.calls.length,0);
+ }
 });
 
 test('old queued reminder is not newly activated after cutoff; only a deliberate manual action can authorize one',async()=>{

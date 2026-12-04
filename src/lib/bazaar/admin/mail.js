@@ -129,7 +129,10 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
   const button=(name,label)=>`<button type="button" class="btn neutral" data-mail="${name}">${label}</button>`;
   const chunks=async (name,options,ids,onResult)=>{
     for(let i=0;i<ids.length;i+=30){
-      const result=await action(name,{...options,ids:ids.slice(i,i+30)});
+      const batch=ids.slice(i,i+30);
+      const selectedJobs=Object.fromEntries(prepared.filter(row=>batch.includes(row.id)&&row.jobId).map(row=>[row.id,row.jobId]));
+      const result=await action(name,{...options,ids:batch,
+        ...(options.type==='reminderFinal'&&name!=='mailManualPrepare'&&batch.every(id=>selectedJobs[id])?{preparedJobIds:selectedJobs}:{})});
       onResult(result.recipients,result.skipped||[]);
     }
   };
@@ -198,6 +201,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
     const target=form.querySelector('[data-manual-copy]');
     target.innerHTML='<fieldset class="field"><legend>'+t('발송 문구 선택','Choix du texte')+'</legend>'+
       ['default','custom'].map(mode=>'<label><input type="radio" name="manual-copy-mode" value="'+mode+'" '+(manualCopyMode===mode?'checked':'')+'> '+(mode==='default'?t('기본 발송 문구','Texte par défaut'):t('개별 발송 문구 (이번 발송에만)','Texte personnalisé (cet envoi uniquement)'))+'</label>').join('')+'</fieldset>'+
+      (kind==='reminderFinal'?'<p>'+t('미입금 주문은 이전에 독촉메일을 받았더라도 다시 발송할 수 있습니다. 각 발송은 별도 이력으로 남습니다.','Un rappel peut être renvoyé pour une commande impayée, même après un premier envoi. Chaque envoi est enregistré séparément.')+'</p>':'')+
       '<p>'+ (custom?t('직접 수정한 문구가 선택한 주문자에게만 적용됩니다. 기본 양식은 변경되지 않습니다.','Le texte personnalisé ne s’applique qu’aux commandes sélectionnées. Le modèle reste inchangé.'):t('저장된 기본 양식으로 발송합니다.','Le modèle enregistré sera utilisé.'))+'</p>'+
       ['ko','fr'].map(lang=>{
         const suffix=lang==='ko'?'Ko':'Fr',subject='subject'+suffix,intro='intro'+suffix;
@@ -522,7 +526,7 @@ export function mountMailManager(parent,event,orders,request,editable,expanded=f
         if(!ids.length)throw new Error('선택 가능한 주문이 없습니다.');
         const skipped=[];
         await chunks('mailManualPrepare',preparedOptions,ids,(rows,excluded)=>{prepared.push(...rows);skipped.push(...excluded);});
-        const reasons={'audience-mismatch':t('입금·취소 또는 대상 조건 변경','État ou critères modifiés'),'already-sent':t('이미 독촉 발송됨','Rappel déjà envoyé'),'already-sent-or-sending':t('이미 발송됐거나 발송 중','Déjà envoyé ou en cours'),'delivery-uncertain':t('이전 발송 결과 미확인','Envoi précédent incertain'),'reserved-by-other':t('다른 운영진이 준비 중','Préparé par un autre administrateur')};
+        const reasons={'audience-mismatch':t('입금·취소 또는 대상 조건 변경','État ou critères modifiés'),'pending-existing':t('이전 발송이 아직 대기 또는 처리 중','Envoi précédent en attente ou en cours'),'reservation-changed':t('발송 준비 기록이 변경됨','La préparation a changé'),'already-sent-or-sending':t('이미 발송됐거나 발송 중','Déjà envoyé ou en cours'),'delivery-uncertain':t('이전 발송 결과 미확인','Envoi précédent incertain'),'reserved-by-other':t('다른 운영진이 준비 중','Préparé par un autre administrateur')};
         if(skipped.length)feedback.textContent=t('발송 준비 제외: ','Exclusions : ')+skipped.map(row=>(orders.find(o=>o.id===row.id)?.ref||'—')+' · '+(reasons[row.reason]||row.reason)).join(' / ');
         else if(!prepared.length)feedback.textContent=t('조건에 맞는 발송 대상이 없습니다.','Aucun destinataire éligible.');
         await load();
