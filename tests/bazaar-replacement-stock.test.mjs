@@ -21,7 +21,7 @@ test('confirmed purchase, allocated orders, losses and reservations share one st
  assert.equal(duplicate.losses.length,actual.losses.length);
  assert.equal(replacementStock([{...product,limitMode:'unlimited'}],[],{})[0].available,null);
 });
-test('mixed pickup shortage creates separate refund and replacement decisions, keeps follow-up quantities and atomically reserves stock',async()=>{
+for(const immediate of [false,true])test('mixed pickup shortage creates separate decisions, keeps follow-up and '+(immediate?'immediately deducts actual replacement stock':'reserves stock for older clients'),async()=>{
  const orderPath='bazaarOrders/'+orderId,recordPath='bazaarPickupRecords/'+orderId,financialPath='bazaarEventFinancials/'+eventId;
  const items=['a','b','c'].map(id=>({id,titleKo:id,titleFr:id,priceCents:500,qty:2}));
  const order={id:orderId,eventId,orderRef:'BZTEST',name:'Fixture',bankConfirmedAt:at,depositedCents:3000,totalCents:3000,items,revision:0};
@@ -35,7 +35,7 @@ test('mixed pickup shortage creates separate refund and replacement decisions, k
   const result=await fn(tx);writes.forEach(w=>w());return result;
  }};
  const data={eventId,confirm:true,orders:[{id:orderId,revision:0,orderRevision:0,note:'',followupDate:'',items:[
-  {id:'a',qty:0,confirmed:false,disposition:'replacement',shortageQty:2,replacementItems:[{id:'rice',qty:2}]},
+  {id:'a',qty:0,confirmed:false,disposition:'replacement',shortageQty:2,...(immediate?{replacementDelivered:true}:{}),replacementItems:[{id:'rice',qty:2}]},
   {id:'b',qty:1,confirmed:true,disposition:'refund',shortageQty:1},
   {id:'c',qty:0,confirmed:false,disposition:'followup',shortageQty:0}]}]};
  const run=data=>pickupAdmin({db,orders:collection('bazaarOrders'),eventRef:doc('event'),archiveRef:doc('archive'),op:'pickupCommit',data,actor:'fixture',now:()=>at,fail});
@@ -47,7 +47,14 @@ test('mixed pickup shortage creates separate refund and replacement decisions, k
  assert.equal(changed.canceledItems,undefined);assert.equal(changed.partialRefundIds.length,2);
  const requests=changed.partialRefundIds.map(id=>values.get(orderPath+'/partialRefundRequests/'+id));
  assert.deepEqual(requests.map(r=>[r.resolution.disposition,r.estimatedCents]),[['replacement',1000],['refund',500]]);
- assert.equal(values.get(financialPath).replacementReservations[0].items[0].qty,2);
+ if(immediate){
+  assert.equal(values.get(financialPath).replacementReservations.length,0);
+  assert.equal(values.get(financialPath).losses[0].qty,2);
+  assert.equal(values.get(financialPath).losses[0].amountCents,400);
+  assert.equal(values.get(financialPath).losses[0].replacementRequestId,requests[0].id);
+  assert.equal(requests[0].replacementDeliveredAt,at);assert.equal(requests[0].resolution.fulfilled,true);
+  assert.equal(values.get(orderPath).replacementCents,undefined);
+ }else assert.equal(values.get(financialPath).replacementReservations[0].items[0].qty,2);
  assert.equal(values.get(recordPath).items.find(i=>i.id==='b').qty,1);
  await assert.rejects(run(data),{code:'failed-precondition'});
 });

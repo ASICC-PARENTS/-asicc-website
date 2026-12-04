@@ -155,7 +155,7 @@ export function createMailAdmin(db,mail) {
           const draft=drafts[0];
           if(drafts.length!==1||draft.resolution.disposition!=='refund'||draft.account||draft.estimatedCents!==refund.estimatedCents)return null;
           // Reuse the reviewed request so receiving the RIB cannot overwrite a draft or generate a competing request.
-          refund={...refund,id:draft.id};
+          refund=draft.replacementDifference?{...refund,...draft,revision:order.revision||0,totalCents:refund.totalCents,items:[],shortageItems:[],pickupShortage:false}:{...refund,id:draft.id};
         }
         const jobId=order.id+'_refundRequest-'+refund.id;
         const job=await tx.get(outbox.doc(jobId));
@@ -170,7 +170,7 @@ export function createMailAdmin(db,mail) {
           const docs=await Promise.all(ids.map(id=>tx.get(orders.doc(id))));
           const rows=await Promise.all(docs.map(doc=>candidate(tx,doc)));
           return {rows:rows.filter(Boolean).map(({order,refund,job})=>({id:order.id,ref:order.orderRef,name:order.name,email:order.email,amountCents:refund.estimatedCents,
-            status:job.data()?.status||null,reason:refund.items.length?'changed':'overpayment'}))};
+            status:job.data()?.status||null,reason:refund.replacementDifference?'replacementDifference':refund.items.length?'changed':'overpayment'}))};
         });
       }
       if(!orderPattern.test(data.orderId??''))throw bad('주문을 확인해 주세요.');
@@ -183,7 +183,7 @@ export function createMailAdmin(db,mail) {
         const template={...(policy.data()?.templates?.refundRequest||policy.data()?.templates?.partialRefund),...override};
         const payment=orderPaymentSummary(order);
         const change={requestId:refund.id,estimatedCents:refund.estimatedCents,previousTotalCents:refund.previousTotalCents,
-          canceledItems:refund.shortageItems?.length?(order.canceledItems||[]):refund.items,...(refund.shortageItems?.length?{pickupShortage:refund.pickupShortage===true,shortageItems:refund.shortageItems}:{}),items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,depositedCents:payment.deposited,refundedCents:payment.refunded,reservedRefundCents:payment.reservedRefund,revision:refund.revision};
+          ...(refund.replacementDifference?{replacementDifference:true}:{}),canceledItems:refund.shortageItems?.length?(order.canceledItems||[]):refund.items,...(refund.shortageItems?.length?{pickupShortage:refund.pickupShortage===true,shortageItems:refund.shortageItems}:{}),items:order.canceledAt?[]:order.items,totalCents:refund.totalCents,bankConfirmed:true,depositedCents:payment.deposited,refundedCents:payment.refunded,reservedRefundCents:payment.reservedRefund,revision:refund.revision};
         const fingerprint=createHash('sha256').update(JSON.stringify([order.id,order.email,order.lang,order.name,change,template])).digest('hex');
         if(op==='mailRefundPreview'){
           const preview=message({...order,...change,id:'preview',buyerToken:'preview-only'},'refundRequest',order.eventSnapshot||{},template,change);

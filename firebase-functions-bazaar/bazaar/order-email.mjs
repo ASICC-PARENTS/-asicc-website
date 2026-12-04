@@ -124,8 +124,9 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
   const eventName=t(event.nameKo,event.nameFr)||event.nameKo||event.nameFr||'';
   const [defaultTitle,introDefault,tone]=defaultMailCopy(type,lang);
   const shortage=['partialRefund','refundRequest'].includes(type)&&change.pickupShortage===true;
-  const title=shortage?t('미수령 상품 환불 안내','Remboursement des articles non remis'):t(template.subjectKo,template.subjectFr)||(type==='partialRefund'&&!order.bankConfirmedAt&&(change.bankConfirmed===false||order.transferReportedAt)?t('주문 부분 취소 및 변경 안내','Annulation partielle et modification'):defaultTitle);
-  const intro=shortage?t('주문하셨으나 현장에서 전달되지 못한 상품의 환불을 안내드립니다. 주문 취소가 아닌 미수령 환불입니다.','Nous vous informons du remboursement des articles commandés mais non remis. Il ne s’agit pas d’une annulation de votre commande.'):t(template.introKo,template.introFr)||introDefault;
+  const difference=['partialRefund','refundRequest'].includes(type)&&change.replacementDifference===true;
+  const title=difference?t('대체품 차액 환불 안내','Remboursement du solde après remplacement'):shortage?t('미수령 상품 환불 안내','Remboursement des articles non remis'):t(template.subjectKo,template.subjectFr)||(type==='partialRefund'&&!order.bankConfirmedAt&&(change.bankConfirmed===false||order.transferReportedAt)?t('주문 부분 취소 및 변경 안내','Annulation partielle et modification'):defaultTitle);
+  const intro=difference?t('합의한 대체품 제공 후 남은 차액에 대해 환불을 안내합니다.','Nous vous informons du remboursement du solde convenu après remplacement.'):shortage?t('주문하셨으나 현장에서 전달되지 못한 상품의 환불을 안내드립니다. 주문 취소가 아닌 미수령 환불입니다.','Nous vous informons du remboursement des articles commandés mais non remis. Il ne s’agit pas d’une annulation de votre commande.'):t(template.introKo,template.introFr)||introDefault;
   const subject=(testMode?'[TEST] ':'')+'[ASICC] '+title+' · '+order.orderRef;
   const testNotice=testMode?t('ASICC 테스트 — 검수 주문이며 송금할 필요가 없습니다.',
     'TEST ASICC — Commande de test. Aucun virement n’est nécessaire.'):'';
@@ -214,7 +215,7 @@ export function renderOrderEmail({order,type,event={},template={},change={},site
     plain.push('',label,...canceled.map(i=>'• '+productName(i)+' × '+i.qty+' = '+eur(i.priceCents*i.qty)));
   }
   if(choice('items')||choice('total')){
-    const label=shortage?t('정산 대상 상품','Articles facturés'):['partialRefund','refundRequest'].includes(type)?t('변경된 주문내역','Commande mise à jour'):type==='cancel'||type==='bulkCancel'?t('취소된 주문 내역','Articles annulés'):t('주문 내역','Votre commande');
+    const label=(shortage||difference)?t('정산 대상 상품','Articles facturés'):['partialRefund','refundRequest'].includes(type)?t('변경된 주문내역','Commande mise à jour'):type==='cancel'||type==='bulkCancel'?t('취소된 주문 내역','Articles annulés'):t('주문 내역','Votre commande');
     const list=choice('items')&&items.length?productTable(items,{name:t('상품명','Article'),qty:t('수량','Qté'),amount:t('금액','Montant')},productName):'';
     const total=choice('total')?panel(`<p class="mail-copy" style="margin:0;text-align:right;font-size:12px;line-height:1.45;">${html(amountTitle)}<br><strong class="mail-amount" style="${emphasis}">${html(eur(order.totalCents))}</strong></p>`):'';
     body.push(section(label,list+total));

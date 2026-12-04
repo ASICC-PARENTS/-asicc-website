@@ -39,10 +39,10 @@ export function requestStatus(order,request,refund){
 }
 export function publicRefundRequest(order,request,refund){
  return {id:request.id,orderRef:order.orderRef,revision:request.revision,previousTotalCents:request.previousTotalCents,
-  totalCents:request.totalCents,estimatedCents:request.estimatedCents,amountCents:request.status==='resolved'?request.amountCents:(refund?.status!=='void'?refund?.amountCents:undefined)??(request.balanceRequest?Math.min(request.estimatedCents,Math.max(0,orderPaymentSummary(order).refundDue-orderPaymentSummary(order).reservedRefund)):null),
+  totalCents:request.totalCents,estimatedCents:request.settlementCapCents??request.estimatedCents,amountCents:request.status==='resolved'?request.amountCents:(refund?.status!=='void'?refund?.amountCents:undefined)??(request.balanceRequest&&!request.replacementDifference?Math.min(request.estimatedCents,Math.max(0,orderPaymentSummary(order).refundDue-orderPaymentSummary(order).reservedRefund)):null),
   items:request.items.map(({titleKo,titleFr,qty,priceCents})=>({titleKo,titleFr,qty,priceCents})),
   currentItems:(order.canceledAt?[]:order.items).map(({titleKo,titleFr,qty,priceCents})=>({titleKo,titleFr,qty,priceCents})),
   currentTotalCents:order.canceledAt?0:order.totalCents,bankConfirmed:!!order.bankConfirmedAt,
-  pickupShortage:request.pickupShortage===true,internalDisposition:request.status==='resolved'?request.resolution?.disposition||'other':null,status:requestStatus(order,request,refund),accountRegistered:!!request.account,
+  pickupShortage:request.pickupShortage===true,replacementDifference:request.replacementDifference===true,internalDisposition:request.status==='resolved'?request.resolution?.disposition||'other':null,status:requestStatus(order,request,refund),accountRegistered:!!request.account,
   ibanLast4:request.account?.iban?.slice(-4)||'',editable:!['reserved','superseded','resolved'].includes(request.status)&&(!refund||refund.status==='void')&&(!order.canceledAt||request.balanceRequest===true)};
 }

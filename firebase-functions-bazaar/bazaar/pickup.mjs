@@ -1,4 +1,4 @@
-import {readReplacementStock,normalizeReplacement,replacementText,reserveReplacement,writeReplacementFinancial} from './replacement-stock.mjs';
+import {readReplacementStock,normalizeReplacement,replacementText,reserveReplacement,approveReplacement,writeReplacementFinancial} from './replacement-stock.mjs';
 import {orderPaymentSummary} from './order-payments.mjs';
 import {partialRefundRequest,partialRefundRef} from './partial-refunds.mjs';
 
@@ -88,7 +88,15 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
         return view;
       }));
       const financial=(await tx.get(db.doc('bazaarEventFinancials/'+eventId))).data()||{};
-      return {orders:result,stock:financial.finalizedAt?[]:(await readReplacementStock(tx,db,eventId,financial,'',orderDocs.docs.map(doc=>doc.data()))).map(({id,titleKo,titleFr,priceCents,available,source})=>({id,titleKo,titleFr,priceCents,available,source}))};
+      // Display actual handovers from the authoritative loss ledger, not a second editable copy.
+      const substitutes=new Map();
+      for(const loss of financial.losses||[])if(!loss.voidedAt&&loss.kind==='replacement'&&loss.replacementRequestId&&loss.orderId){
+        const list=substitutes.get(loss.orderId)||[];
+        list.push({id:loss.productId,titleKo:loss.titleKo,titleFr:loss.titleFr,qty:loss.qty});
+        substitutes.set(loss.orderId,list);
+      }
+      for(const row of result)row.replacementDeliveries=substitutes.get(row.id)||[];
+      return {orders:result,immediateReplacement:true,stock:financial.finalizedAt?[]:(await readReplacementStock(tx,db,eventId,financial,'',orderDocs.docs.map(doc=>doc.data()))).map(({id,titleKo,titleFr,priceCents,available,source})=>({id,titleKo,titleFr,priceCents,available,source}))};
     },{readOnly:true});
   }
   if(!['pickupCommit','pickupCorrect'].includes(op)||data.confirm!==true||!Array.isArray(data.orders)||data.orders.length<1||data.orders.length>12)fail('invalid-argument','최종 전달 확인이 필요합니다.');
@@ -114,12 +122,12 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
         const choice=row.disposition;
         if(choice!==undefined&&!['followup','refund','replacement'].includes(choice))fail('invalid-argument','미수령 처리 방식을 확인하세요.');
         if(choice==='followup'&&row.shortageQty>0||choice&&choice!=='followup'&&(!remaining||row.shortageQty!==remaining))fail('invalid-argument','미수령 수량과 처리 방식을 확인하세요.');
-        if(row.replacementItems!==undefined&&choice!=='replacement')fail('invalid-argument','대체품 처리 방식을 선택하세요.');
+        if((row.replacementItems!==undefined||row.replacementDelivered!==undefined)&&choice!=='replacement')fail('invalid-argument','대체품 처리 방식을 선택하세요.');
         const qty=choice==='followup'?0:row.shortageQty||0;
         if(!qty)continue;
         if(!Number.isSafeInteger(qty)||qty<1||qty>remaining)fail('invalid-argument','미수령 수량을 확인하세요.');
         const key=choice==='replacement'?'replacement-'+row.id:'refund';
-        const group=groups.get(key)||{kind:choice==='replacement'?'replacement':'refund',missing:new Map(),replacementItems:row.replacementItems};
+        const group=groups.get(key)||{kind:choice==='replacement'?'replacement':'refund',missing:new Map(),replacementItems:row.replacementItems,replacementDelivered:row.replacementDelivered===true};
         group.missing.set(row.id,qty);groups.set(key,group);
       }
       return {order,record,groups:[...groups.entries()]};
@@ -152,8 +160,9 @@ export async function pickupAdmin({db,orders,eventRef,archiveRef,op,data,actor,n
         if(g.kind==='replacement'){
           const replacementItems=normalizeReplacement(g.replacementItems,stock,fail);
           for(const i of replacementItems)stock.find(p=>p.id===i.id).available-=i.qty;
-          financial=reserveReplacement(financial,request.id,order.id,replacementItems);
-          request.resolution={status:'draft',disposition:'replacement',amountCents:request.estimatedCents,replacementItems,replacement:replacementText(replacementItems,request.estimatedCents),reason,operator:'',evidence:'',method:'other',consent:false,fulfilled:false,at:record.updatedAt,by:actor};
+          financial=g.replacementDelivered?approveReplacement(financial,request.id,order,replacementItems,{at:record.updatedAt,actor,reason,operator:actor},fail):reserveReplacement(financial,request.id,order.id,replacementItems);
+          if(g.replacementDelivered)request.replacementDeliveredAt=record.updatedAt;
+          request.resolution={status:'draft',disposition:'replacement',amountCents:request.estimatedCents,replacementItems,replacement:replacementText(replacementItems,request.estimatedCents),reason,operator:'',evidence:'',method:'other',consent:false,fulfilled:g.replacementDelivered,at:record.updatedAt,by:actor};
         }else request.resolution={status:'draft',disposition:'refund',amountCents:request.estimatedCents,reason,at:record.updatedAt,by:actor};
         return request;
       });

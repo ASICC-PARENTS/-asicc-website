@@ -1219,9 +1219,9 @@ export function createBazaar({ db, FieldValue, HttpsError = BazaarError, storePh
         const {orderRef,name}=doc.data();
         const rows=await orders.doc(doc.id).collection('refunds').orderBy('createdAt','desc').get();
         return rows.docs.filter(record=>approvedRefund(record.data())).map(record=>{
-          const {id,kind,status,amountCents,createdAt,completedAt,items,method,operator,approvedAt,pickupShortage}=record.data();
+          const {id,kind,status,amountCents,createdAt,completedAt,items,method,operator,approvedAt,pickupShortage,replacementDifference}=record.data();
           return {id,kind,status,amountCents,createdAt,completedAt,items:(items||[]).map(({titleKo,titleFr,qty})=>({titleKo,titleFr,qty})),
-            method,operator,orderRef,name,orderId:doc.id,approvedAt:approvedAt||createdAt,pickupShortage:pickupShortage===true};
+            method,operator,orderRef,name,orderId:doc.id,approvedAt:approvedAt||createdAt,pickupShortage:pickupShortage===true,replacementDifference:replacementDifference===true};
         });
       }));
       return {refunds:lists.flat()};
