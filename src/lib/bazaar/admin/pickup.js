@@ -85,24 +85,33 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
  }
  function renderCorrection(c){
   const r=editor.rows[0];
-  c.innerHTML='<div class="pickup-edit-head"><h3>'+t('픽업 내역 수정 (누적 수량)','Corriger le retrait (quantité cumulée)')+'</h3>'+button('back',t('목록으로','Retour'))+'</div><p class="notice">'+t('기존 기록을 직접 덮어쓰지 않고 정정 이력을 추가합니다. 실제 전달한 총수량을 입력하세요.','Une nouvelle révision est ajoutée. Saisissez les quantités totales réellement remises.')+'</p><article class="pickup-card"><h3>'+e(r.name)+' · '+e(r.ref)+'</h3>'+itemTable(r)+r.items.filter(pickupRelevant).map(i=>'<div class="pickup-line"><h4>'+itemName(i)+'</h4><div class="pickup-qty-pair"><div class="pickup-qty-cell"><span>'+t('기존 전달 수량','Quantité enregistrée')+'</span><strong class="pickup-qty-value">'+i.delivered+'</strong></div><label class="pickup-qty-cell"><span>'+t('수정할 총 전달 수량','Total réel corrigé')+'</span><input class="pickup-qty-input" inputmode="numeric" type="number" min="0" max="'+i.ordered+'" step="1" value="'+Math.min(i.delivered,i.ordered)+'" data-pickup-qty="'+e(r.id)+'" data-item="'+e(i.id)+'"></label></div><label class="pickup-confirm"><input type="checkbox" data-pickup-confirm="'+e(r.id)+'" data-item="'+e(i.id)+'">'+t('수량 확인','Confirmer la quantité')+'</label></div>').join('')+'<label>'+t('정정 사유 (필수)','Motif de correction (obligatoire)')+'<textarea id="pickup-reason" maxlength="500" required></textarea></label><label>'+t('운영진 픽업 비고','Note de l’équipe')+'<textarea data-pickup-note="'+e(r.id)+'" maxlength="500">'+e(r.note)+'</textarea></label><label>'+t('후속 수령일','Prochain retrait')+'<input type="date" data-pickup-date="'+e(r.id)+'" value="'+e(r.followupDate)+'"></label></article><div class="pickup-bottom">'+button('correct-save',t('정정 저장','Enregistrer la correction'),'primary')+'</div>';
+  c.innerHTML='<div class="pickup-edit-head"><h3>'+t('픽업 내역 수정 (누적 수량)','Corriger le retrait (quantité cumulée)')+'</h3>'+button('back',t('목록으로','Retour'))+'</div><p class="notice">'+t('실제 전달한 총수량이 다른 상품만 수정하세요. 나머지 상품은 기존 수량 그대로 저장됩니다. 마지막에 정정 사유와 변경 내역을 한 번 확인합니다. 이미 환불 대상으로 등록한 상품의 수량이나 환불액은 이 화면에서 변경되지 않습니다.','Modifiez uniquement les quantités réellement remises qui diffèrent. Les autres restent inchangées. Vérifiez le motif et les modifications une seule fois à la fin. Les articles déjà enregistrés pour remboursement et les montants ne sont pas modifiés ici.')+'</p><article class="pickup-card"><h3>'+e(r.name)+' · '+e(r.ref)+'</h3>'+itemTable(r)+r.items.filter(pickupRelevant).map(i=>'<div class="pickup-line"><h4>'+itemName(i)+'</h4><div class="pickup-qty-pair"><div class="pickup-qty-cell"><span>'+t('기존 전달 수량','Quantité enregistrée')+'</span><strong class="pickup-qty-value">'+i.delivered+'</strong></div><label class="pickup-qty-cell"><span>'+t('수정할 총 전달 수량','Total réel corrigé')+'</span><input class="pickup-qty-input" inputmode="numeric" type="number" min="0" max="'+i.ordered+'" step="1" value="'+Math.min(i.delivered,i.ordered)+'" data-pickup-qty="'+e(r.id)+'" data-item="'+e(i.id)+'"></label></div><small>'+t('입력 가능 수량: 0~','Quantité autorisée : 0–')+i.ordered+(i.shortage?' · '+t('미수령 환불 등록','Non-remis enregistré')+' '+i.shortage:'')+'</small></div>').join('')+'<label>'+t('정정 사유 (필수)','Motif de correction (obligatoire)')+'<textarea id="pickup-reason" maxlength="500" required></textarea></label><label>'+t('운영진 픽업 비고','Note de l’équipe')+'<textarea data-pickup-note="'+e(r.id)+'" maxlength="500">'+e(r.note)+'</textarea></label><label>'+t('후속 수령일','Prochain retrait')+'<input type="date" data-pickup-date="'+e(r.id)+'" value="'+e(r.followupDate)+'"></label></article><div class="pickup-bottom pickup-correction-bottom"><p id="pickup-save-error" class="pickup-save-error" role="alert" hidden></p>'+button('correct-save',t('정정 저장','Enregistrer la correction'),'primary')+'</div>';
  }
  function renderShortage(c){
   const r=editor.rows[0];
   c.innerHTML='<div class="pickup-edit-head"><h3>'+t('미수령 상품 환불 요청','Remboursement des articles non remis')+'</h3>'+button('back',t('목록으로','Retour'))+'</div><article class="pickup-card"><h3>'+e(r.name)+' · '+e(r.ref)+'</h3>'+itemTable(r)+'<p class="notice">'+t('실제 미수령으로 환불할 상품과 수량을 선택하세요. 주문 취소와 구분해 기록하며 재고를 복원하지 않습니다. 고객에게 메일을 자동 발송하거나 송금하지 않습니다.','Choisissez les quantités non remises à rembourser. Aucun article annulé, retour en stock, envoi automatique ni virement.')+'</p>'+r.items.filter(i=>i.ordered>i.delivered).map(i=>'<div class="pickup-line"><h4>'+itemName(i)+'</h4><div class="pickup-qty-pair"><div class="pickup-qty-cell"><span>'+t('미수령','Restant')+'</span><strong class="pickup-qty-value">'+(i.ordered-i.delivered)+'</strong></div><label class="pickup-qty-cell"><span>'+t('환불할 미수령 수량','Quantité non remise à rembourser')+'</span><input class="pickup-qty-input" inputmode="numeric" type="number" min="0" max="'+(i.ordered-i.delivered)+'" step="1" value="'+(i.ordered-i.delivered)+'" data-shortage-item="'+e(i.id)+'"></label></div></div>').join('')+'<label>'+t('미수령 사유 (필수)','Motif de non-remise (obligatoire)')+'<textarea id="pickup-reason" maxlength="500" required>'+t('현장 재고 부족으로 인한 미수령','Articles non remis faute de stock')+'</textarea></label></article><div class="pickup-bottom">'+button('shortage-save',t('미수령 및 반환 필요 등록','Enregistrer les articles non remis et le remboursement dû'),'danger')+'</div>';
  }
  function readCorrection(){
-  const r=editor.rows[0],reason=root.querySelector('#pickup-reason').value.trim();
-  if(!reason)throw new Error(t('정정 사유를 입력해 주세요.','Saisissez le motif.'));
+  const r=editor.rows[0],reasonField=root.querySelector('#pickup-reason'),reason=reasonField.value.trim();
+  if(!reason){reasonField.focus?.();throw new Error(t('정정 사유를 입력해 주세요.','Saisissez le motif.'));}
   return {id:r.id,revision:r.revision,orderRevision:r.orderRevision,reason,note:root.querySelector('[data-pickup-note="'+r.id+'"]').value,followupDate:root.querySelector('[data-pickup-date="'+r.id+'"]').value,items:r.items.map(i=>{
-   // The server validates every historical line. Hidden fully canceled, never-delivered lines are fixed at zero.
+   // Complete absolute quantities are still validated by the server, including hidden historical lines.
    if(!pickupRelevant(i))return {id:i.id,qty:0,confirmed:true};
-   const input=root.querySelector('[data-pickup-qty="'+r.id+'"][data-item="'+i.id+'"]'),confirmed=root.querySelector('[data-pickup-confirm="'+r.id+'"][data-item="'+i.id+'"]').checked;
-   const qty=Number(input.value);if(input.value===''||!Number.isSafeInteger(qty)||qty<0||qty>i.ordered||!confirmed)throw new Error(t('모든 상품의 실제 총수량을 확인해 주세요.','Confirmez chaque quantité totale réelle.'));
-   return {id:i.id,qty,confirmed};
+   const input=root.querySelector('[data-pickup-qty="'+r.id+'"][data-item="'+i.id+'"]');
+   const qty=Number(input.value);
+   if(input.value===''||!Number.isSafeInteger(qty)||qty<0||qty>i.ordered){
+    input.focus?.();
+    throw new Error((fr?i.titleFr:i.titleKo)+' · '+t('수정할 총 전달 수량은 0~','Quantité totale corrigée : entre 0 et ')+i.ordered+t(' 사이의 정수여야 합니다.',' (nombre entier).')+(i.shortage?' '+t('이미 등록한 미수령 환불은 환불 관리에서 별도로 확인해 주세요.','Vérifiez séparément le remboursement déjà enregistré.'):''));
+   }
+   // The final confirmation covers all explicitly displayed quantities; unchanged values are retained.
+   return {id:i.id,qty,confirmed:true};
   })};
  }
- function showIssue(message){issue=message;const el=root.querySelector('.pickup-error');if(el)el.textContent=message;}
+ function showIssue(message){
+  issue=message;const el=root.querySelector('.pickup-error');if(el)el.textContent=message;
+  const saveError=root.querySelector('#pickup-save-error');
+  if(saveError){saveError.textContent=message;saveError.hidden=!message;}
+ }
  function readInput(){
   return editor.rows.map(r=>({id:r.id,revision:r.revision,orderRevision:r.orderRevision,note:root.querySelector('[data-pickup-note="'+r.id+'"]').value,followupDate:root.querySelector('[data-pickup-date="'+r.id+'"]').value,items:r.items.filter(i=>i.ordered>i.delivered).map(i=>{
    const input=root.querySelector('[data-pickup-qty="'+r.id+'"][data-item="'+i.id+'"]'),confirmed=root.querySelector('[data-pickup-confirm="'+r.id+'"][data-item="'+i.id+'"]').checked;
@@ -148,17 +157,28 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
      try{await request('reclassifyPickupShortage',{eventId,id:r.id,revision:r.orderRevision,pickupRevision:r.revision,reason,confirm:true});onOrderCorrection?.(eventId);success=t('미수령 분류 정정 완료. 기존 환불 요청과 전달 이력은 유지됩니다.','Non-remis reclassé. La demande de remboursement et l’historique sont conservés.');issue='';working=false;await refresh();}
      catch(err){working=false;b.disabled=false;showIssue(err.message);}return;
    }
-   if(!guest&&!working&&['correct-save','shortage-save'].includes(action)){
+   if(!guest&&!working&&editor&&['correct-save','shortage-save'].includes(action)){
     try{
      const r=editor.rows[0],correct=action==='correct-save';
      const input=correct?readCorrection():null,reason=root.querySelector('#pickup-reason').value.trim();
      if(!reason)throw new Error(t('사유를 입력해 주세요.','Saisissez le motif.'));
      const removed=correct?[]:r.items.filter(i=>i.ordered>i.delivered).map(i=>{const el=root.querySelector('[data-shortage-item="'+i.id+'"]'),qty=Number(el.value);if(el.value===''||!Number.isSafeInteger(qty)||qty<0||qty>i.ordered-i.delivered)throw new Error(t('미수령 수량 범위에서 환불할 미수령 수량을 입력하세요.','Saisissez une quantité à rembourser dans la limite du reliquat.'));return {id:i.id,qty};}).filter(i=>i.qty>0);
      if(!correct&&!removed.length)throw new Error(t('환불할 미수령 상품 수량을 선택하세요.','Sélectionnez une quantité non remise à rembourser.'));
-     if(!confirm((correct?t('실제 누적 전달 수량을 정정할까요?','Corriger les quantités cumulées ?'):t('선택한 상품의 미수령 및 반환 필요액을 기록할까요?','Enregistrer les articles non remis et le remboursement dû ?'))+'\n'+r.ref+'\n'+(correct?input.items.filter(i=>pickupRelevant(r.items.find(row=>row.id===i.id))):removed).map(i=>itemName(r.items.find(row=>row.id===i.id))+' × '+i.qty).join('\n')))return;
+     const summary=correct?input.items.filter(i=>i.qty!==r.items.find(row=>row.id===i.id).delivered).map(i=>{
+      const previous=r.items.find(row=>row.id===i.id);
+      return (fr?previous.titleFr:previous.titleKo)+' : '+previous.delivered+' → '+i.qty;
+     }).join('\n')||t('전달 수량 변경 없음 (비고/정정 사유 기록)','Aucune quantité modifiée (note / motif)'):
+      removed.map(i=>itemName(r.items.find(row=>row.id===i.id))+' × '+i.qty).join('\n');
+     if(!confirm((correct?t('실제 누적 전달 수량을 정정할까요? 변경한 상품만 아래에 표시합니다.','Corriger les quantités cumulées ? Seules les modifications sont affichées.'):t('선택한 상품의 미수령 및 반환 필요액을 기록할까요?','Enregistrer les articles non remis et le remboursement dû ?'))+'\n'+r.ref+'\n'+summary+(correct?'\n'+t('정정 사유: ','Motif : ')+reason:'')))return;
+     showIssue('');
      b.disabled=true;working=true;
      if(correct){
-      await request('pickupCorrect',{eventId,confirm:true,orders:[input]});
+      const saved=await request('pickupCorrect',{eventId,confirm:true,orders:[input]});
+      if(saved?.records?.[0]?.orderId===r.id){
+       const record=saved.records[0],items=r.items.map(i=>({...i,delivered:record.items.find(row=>row.id===i.id)?.qty??i.delivered}));
+       const received=items.reduce((sum,i)=>sum+i.delivered,0),remaining=items.reduce((sum,i)=>sum+Math.max(0,i.ordered-i.delivered),0);
+       rows=rows.map(row=>row.id===r.id?{...row,items,received,remaining,discrepancy:false,status:remaining===0?'complete':received?'partial':'pending',revision:record.revision,orderRevision:record.orderRevision,note:record.note,followupDate:record.followupDate,updatedAt:record.updatedAt}:row);
+      }
       success=t('픽업 내역 정정 완료. 기존 이력은 유지됩니다.','Retrait corrigé. Les révisions précédentes sont conservées.');
      }else{
       const result=await request('correctOrder',{eventId,id:r.id,revision:r.orderRevision,pickupRevision:r.revision,pickupShortage:true,confirm:true,reason,restoreStock:false,items:r.items.filter(i=>i.ordered>0).map(i=>({id:i.id,qty:i.ordered-(removed.find(row=>row.id===i.id)?.qty||0)}))});
@@ -167,6 +187,7 @@ export function mountPickup(root,{request,eventId,fr,guest=false,guestUrl='',onL
       if(Number.isFinite(result.refundDueCents))success+=' '+t('미등록 반환 필요액: ','Solde à rembourser : ')+new Intl.NumberFormat(fr?'fr-FR':'ko-KR',{style:'currency',currency:'EUR'}).format(result.refundDueCents/100);
      }
      editor=null;selected.clear();issue='';filter='all';tab='orders';working=false;render();await refresh();
+     root.querySelector('[role="status"]')?.scrollIntoView?.({block:'center'});
     }catch(err){showIssue(err.message);b.disabled=false;working=false;}return;
    }
   if(action==='back'){editor=null;render();await refresh();}
