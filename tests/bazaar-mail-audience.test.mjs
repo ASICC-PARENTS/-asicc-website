@@ -26,3 +26,18 @@ test('cancel notices only include the corresponding cancellation reason',()=>{
  assert.deepEqual(ids('bulkCancel','canceled'),[6]);
  assert.deepEqual(ids('bulkCancel','valid'),[]);
 });
+
+test('the two manual reminder selections split on the individual deadline and exclude already paid orders',()=>{
+ const time=Date.parse('2026-12-04T08:00:00Z'),event={transferCutoff:'2026-12-05T00:00:00Z'};
+ const past=order('unpaid',{paymentDeadline:'2026-12-04T07:00:00Z'});
+ const future=order('unpaid',{paymentDeadline:'2026-12-04T09:00:00Z'});
+ const exact=order('unpaid',{paymentDeadline:new Date(time).toISOString()});
+ const matches=(row,type)=>matchesMailAudience(row,type,'unpaid',true,event,time);
+ assert.equal(matches(past,'reminderFinal'),false);assert.equal(matches(past,'reminderOverdue'),true);
+ assert.equal(matches(future,'reminderFinal'),true);assert.equal(matches(future,'reminderOverdue'),false);
+ assert.equal(matches(exact,'reminderOverdue'),true);
+ assert.equal(matches(order('unpaid'),'reminderFinal'),true);
+ assert.equal(matches(order('unpaid'),'reminderOverdue'),false);
+ for(const row of [{...past,reportedAt:'2026-12-03'},{...past,bankConfirmedAt:'2026-12-03'},{...past,helloAssoCardPaidAt:'2026-12-03'},{...past,payment:{deposited:100}},{...past,status:'canceled'}])
+   assert.equal(matches(row,'reminderOverdue'),false);
+});

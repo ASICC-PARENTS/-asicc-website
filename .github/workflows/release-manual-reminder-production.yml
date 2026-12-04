@@ -83,7 +83,7 @@ jobs:
           if(before.bindings.some(x=>!['plain_text','secret_text','json'].includes(x.type)))throw Error('Unrecognized binding; refusing deployment');
           const cfg={name:'asicc-bazaar-api',main:'index.mjs',compatibility_date:before.script_runtime.compatibility_date,compatibility_flags:before.script_runtime.compatibility_flags||[],keep_vars:true};
           writeFileSync('worker/bazaar/wrangler.release.json',JSON.stringify(cfg));
-          const output=execFileSync('npx',['--yes','wrangler@4','versions','upload','--config','worker/bazaar/wrangler.release.json','--keep-vars','--message','Manual payment reminders after event cutoff and explicit repeat sends'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
+          const output=execFileSync('npx',['--yes','wrangler@4','versions','upload','--config','worker/bazaar/wrangler.release.json','--keep-vars','--message','Manual payment reminders: before and after the individual deadline'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
           const m=output.match(/(?:Version ID|version ID):\s*([0-9a-f-]{36})/i);
           if(!m)throw Error('Could not locate uploaded version; not activating');
           const next=m[1], after=(await get('/versions/'+next)).resources;

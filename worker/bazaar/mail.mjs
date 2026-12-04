@@ -1,6 +1,6 @@
 import {orderPaymentSummary} from '../../firebase-functions-bazaar/bazaar/order-payments.mjs';
 import {orderTransferCutoff} from '../../firebase-functions-bazaar/bazaar/order-intake.mjs';
-import {autoMailAllowed,mailKind} from './mail-policy.mjs';
+import {autoMailAllowed,mailKind,isReminderKind} from './mail-policy.mjs';
 import { randomUUID } from 'node:crypto';
 
 const minute = 60_000;
@@ -19,6 +19,13 @@ const reschedule = (type, dueAt) => ({ dueAt, urgentDueAt: urgentTypes.has(type)
 export const manualReminderEvent=(order,event)=>!!event&&order?.eventId===event.eventId
   &&['published','closed'].includes(event.status)&&Number.isFinite(Date.parse(event.transferCutoff));
 export const manualReminderWindow=(order,event,time)=>order?.eventId===event?.eventId&&!!event&&!event.finalizedAt&&!event.reconciliationStartedAt&&time<Date.parse(event.transferCutoff);
+// The post-deadline reminder is explicitly manual and must never demand
+// a second payment from a reported, paid, card-paid, or partially paid order.
+export function overdueReminderAllowed(order,event,time=Date.now()){
+  if(!manualReminderEvent(order,event)||!order.email||order.canceledAt||order.bankConfirmedAt||order.transferReportedAt||order.helloAssoCardPaidAt)return false;
+  const cutoff=orderTransferCutoff(order,event),payment=orderPaymentSummary(order);
+  return payment.deposited===0&&payment.additionalDue>0&&Number.isFinite(cutoff)&&time>=cutoff;
+}
 export const eligibleReminder = (order, event, policy, time) => order?.email && order.eventId === event?.eventId
   && policy?.reminderMode === 'auto' && !event.finalizedAt && !event.reconciliationStartedAt
   && !order.transferReportedAt && !order.bankConfirmedAt && !order.canceledAt
@@ -37,7 +44,8 @@ function manualStillEligible(job,order,event,time){
   if(job.type==='refundCompleted')return job.change?.amountCents>0&&!!job.change.at;
   if(job.type==='confirmed'||job.type==='partialRefund'||job.type==='refundRequest')return mailMatchesOrder(job,order);
   if(job.type==='bulkCancel')return order.cancelReason==='unpaidFinalization';
-  if(job.type==='reminderFinal')return (job.manualLateReminder===true?job.eventId===order.eventId&&manualReminderEvent(order,event):manualReminderWindow(order,event,time))&&!order.canceledAt&&!order.bankConfirmedAt&&!order.transferReportedAt&&(job.explicitDirect||job.manualReminderSelected===true||!order.reminderFinalAt);
+  if(job.type==='reminderOverdue')return job.eventId===order.eventId&&(job.explicitDirect||job.manualReminderSelected===true)&&overdueReminderAllowed(order,event,time);
+  if(job.type==='reminderFinal')return (job.manualLateReminder===true?job.eventId===order.eventId&&manualReminderEvent(order,event):manualReminderWindow(order,event,time))&&!order.canceledAt&&!order.bankConfirmedAt&&!order.helloAssoCardPaidAt&&!order.transferReportedAt&&(job.explicitDirect||job.manualReminderSelected===true||!order.reminderFinalAt);
   return job.type==='other'||!order.canceledAt;
 }
 
@@ -115,7 +123,7 @@ export function createMail(env, db, send = fetch) {
         return null;
       }
       const order = (await tx.get(db.doc(`bazaarOrders/${job.orderId}`))).data();
-      const active = order?.eventId && (!job.eventId || job.eventId===order.eventId) && ['receipt','reminderFinal','confirmed','pickup','other'].includes(job.type)
+      const active = order?.eventId && (!job.eventId || job.eventId===order.eventId) && (isReminderKind(job.type)||['receipt','confirmed','pickup','other'].includes(job.type))
         ? await tx.get(db.doc(`bazaarEventProjects/${order.eventId}`)) : null;
       const policy = order?.eventId
         ? (await tx.get(db.doc(`bazaarMailPolicies/${order.eventId}`))).data() : undefined;
