@@ -184,15 +184,22 @@ test('pickup displays and exports final quantities without historical-only lines
  ]}];
  for(const fr of [false,true]){
   const source=app.replace("import './pickup.css';",'').replace('export function mountPickup','function mountPickup');
-  const nodes={'#pickup-content':{innerHTML:''},'#pickup-list':{innerHTML:''},'#pickup-reason':{value:'Fixture correction'},'[data-pickup-note="one"]':{value:''},'[data-pickup-date="one"]':{value:''}};
+  const nodes={'#pickup-content':{innerHTML:''},'#pickup-list':{innerHTML:''},'#pickup-reason':{value:'Fixture correction'},'#pickup-save-error':{hidden:true,textContent:''},'[data-pickup-note="one"]':{value:''},'[data-pickup-date="one"]':{value:''}};
   for(const item of rows[0].items.filter(i=>i.requested>0||i.delivered>0)){
    nodes['[data-pickup-qty="one"][data-item="'+item.id+'"]']={value:String(Math.min(item.ordered,item.delivered))};
-   nodes['[data-pickup-confirm="one"][data-item="'+item.id+'"]']={checked:true};
   }
   const handlers={},root={isConnected:true,innerHTML:'',classList:{toggle(){}},querySelector:k=>nodes[k]||null,addEventListener:(name,cb)=>handlers[name]=cb};
-  let excel,correction,dialog;
+  let excel,correction,dialog,saveAttempts=0,rejectSave=true,refreshFails=false;
   const XLSX={utils:{book_new:()=>({}),aoa_to_sheet:data=>data,book_append_sheet:(_b,s)=>{excel=s;}},writeFile(){}};
-  const request=async(op,data)=>{if(op==='pickupList')return {orders:rows};if(op==='pickupCorrect')correction=data;};
+  const request=async(op,data)=>{
+   if(op==='pickupList'){if(refreshFails)throw Error('Fixture refresh unavailable');return {orders:rows};}
+   if(op==='pickupCorrect'){
+    saveAttempts++;
+    if(rejectSave)throw Error('Fixture server rejection');
+    correction=data;refreshFails=true;
+    return {records:[{orderId:'one',revision:2,orderRevision:2,items:data.orders[0].items,note:'',followupDate:''}]};
+   }
+  };
   Function('document','setInterval','XLSX','confirm','root','options',source+';mountPickup(root,options)')({hidden:false},()=>0,XLSX,summary=>{dialog=summary;return true;},root,{request,eventId:'synthetic',fr});
   await new Promise(resolve=>setImmediate(resolve));
   const html=nodes['#pickup-content'].innerHTML;
@@ -209,8 +216,30 @@ test('pickup displays and exports final quantities without historical-only lines
   await click('tab',{pickupTab:'orders'});
   await click('correct-one',{pickupId:'one'});
   assert.ok(!nodes['#pickup-content'].innerHTML.includes(historic));
+  assert.doesNotMatch(nodes['#pickup-content'].innerHTML,/data-pickup-confirm/);
+  assert.match(nodes['#pickup-content'].innerHTML,/pickup-save-error/);
+  // Invalid correction fields show the error beside Save and never call the server.
+  nodes['#pickup-reason'].value='';
   await click('correct-save');
+  assert.equal(saveAttempts,0);assert.equal(nodes['#pickup-save-error'].hidden,false);
+  nodes['#pickup-reason'].value='Fixture correction';
+  const qty=nodes['[data-pickup-qty="one"][data-item="rice"]'];
+  qty.value='4';
+  await click('correct-save');
+  assert.equal(saveAttempts,0);assert.match(nodes['#pickup-save-error'].textContent,fr?/Riz/:/쌀/);
+  qty.value='1';
+  // A server error must preserve the filled editor and permit retry.
+  await click('correct-save');
+  assert.equal(saveAttempts,1);assert.equal(nodes['#pickup-save-error'].textContent,'Fixture server rejection');
+  assert.equal(qty.value,'1');assert.equal(nodes['#pickup-reason'].value,'Fixture correction');
+  rejectSave=false;
+  await click('correct-save');
+  assert.equal(saveAttempts,2);
   assert.ok(!dialog.includes(historic));
-  assert.deepEqual(correction.orders[0].items,[{id:'rice',qty:2,confirmed:true},{id:'roll',qty:0,confirmed:true},{id:'canceled',qty:0,confirmed:true},{id:'over',qty:0,confirmed:true}]);
+  assert.ok(!dialog.includes(fr?'Rouleaux':'김말이'));
+  assert.match(dialog,/2 → 1/);
+  assert.deepEqual(correction.orders[0].items,[{id:'rice',qty:1,confirmed:true},{id:'roll',qty:0,confirmed:true},{id:'canceled',qty:0,confirmed:true},{id:'over',qty:0,confirmed:true}]);
+  // Even if the list refresh fails immediately after a successful save, display the saved revision.
+  assert.match(nodes['#pickup-content'].innerHTML,/<strong>1 \/ 5<\/strong>/);
  }
 });

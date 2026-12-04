@@ -73,3 +73,6 @@
 .pickup-card:has(.pickup-state.complete) .pickup-total{background:#e8f4ec;color:#205d37}
 .pickup-confirm.shortage-confirm{border-color:#d6aa88;color:#92461f;background:#fff3e7;padding:8px;justify-content:flex-start}
 .pickup-confirm.shortage-confirm:has(input:checked){background:#fbe2d0;border-color:#ad5528;color:#843c19}
+
+/* Keep correction validation visible beside the sticky save button. */
+.pickup-correction-bottom{flex-direction:column;align-items:stretch;gap:8px}.pickup-save-error{margin:0;padding:10px 12px;color:#8b2635;background:#fbe9e5;border:1px solid #d5a5a9;border-radius:8px;font-size:14px;font-weight:700;overflow-wrap:anywhere}.pickup-save-error[hidden]{display:none}
