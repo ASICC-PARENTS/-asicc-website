@@ -194,7 +194,7 @@ test('order mail selector shows only eligible ordinary kinds, including mail kin
   assert.equal(f.calls.length,0);
 });
 
-test('manual reminder after personal deadline is allowed until event cutoff; automatic eligibility is unchanged',async()=>{
+test('explicit manual reminder is allowed after both deadlines; automatic eligibility is unchanged',async()=>{
  const f=fixture();
  const event={eventId,status:'published',transferCutoff:when(3600000)};
  const expired={...originalOrder,paymentDeadline:when(-3600000)};
@@ -205,14 +205,17 @@ test('manual reminder after personal deadline is allowed until event cutoff; aut
  const {eligibleReminder}=await import('../worker/bazaar/mail.mjs');
  assert.equal(eligibleReminder(expired,event,{reminderMode:'auto'},Date.now()),false);
  const g=fixture();await g.db.doc('bazaarEventProjects/'+eventId).set({...event,transferCutoff:when(-1000),priorTransferCutoff:when(3600000)});
- await assert.rejects(g.single('reminderFinal'),{code:'failed-precondition'});assert.equal(g.calls.length,0);
+ assert.equal((await g.single('reminderFinal')).status,'sent');assert.equal(g.calls.length,1);
+ assert.equal(eligibleReminder(originalOrder,{...event,transferCutoff:when(-1000)},{reminderMode:'auto'},Date.now()),false);
+ g.untouched();
 });
-test('bulk reminder preparation and immediate delivery allow overdue unpaid orders, but reject paid and event cutoff',async()=>{
- const f=fixture();const event={eventId,status:'published',transferCutoff:when(3600000)};
+test('bulk manual reminder on closed, reconciled event delivers overdue unpaid order only',async()=>{
+ const f=fixture();const event={eventId,status:'closed',transferCutoff:when(-3600000),endedAt:when(-1800000),reconciliationStartedAt:when(-1000),finalizedAt:when(-500)};
  const overdue={...originalOrder,paymentDeadline:when(-3600000)};
  await f.db.doc('bazaarEventProjects/'+eventId).set(event);
  await f.db.doc('bazaarOrders/'+orderId).set(overdue);
- await f.db.doc('bazaarOrders/'+anotherOrder).set({...originalOrder,id:anotherOrder,bankConfirmedAt:when(-1000)});
+ const paid={...originalOrder,id:anotherOrder,bankConfirmedAt:when(-1000)};
+ await f.db.doc('bazaarOrders/'+anotherOrder).set(paid);
  const manager=createMailAdmin(f.db,f.mail);
  const params={eventId,type:'reminderFinal',audience:'unpaid',excludeReported:true,ids:[orderId,anotherOrder]};
  const prep=await manager.admin('mailManualPrepare',params,'test-admin',envelope);
@@ -220,6 +223,7 @@ test('bulk reminder preparation and immediate delivery allow overdue unpaid orde
  assert.deepEqual(prep.skipped,[{id:anotherOrder,reason:'audience-mismatch'}]);
  const queued=await manager.admin('mailManualQueue',params,'test-admin',envelope);
  assert.equal(queued.recipients.length,1);
+ assert.equal(f.get(queued.recipients[0].jobId).manualLateReminder,true);
  const sent=await manager.admin('mailJobAction',{eventId,id:queued.recipients[0].jobId,action:'sendNow',confirm:true},'test-admin',envelope);
  assert.equal(sent.status,'sent');assert.equal(f.calls.length,1);
  const {reminderFinalAt,...unchanged}=f.db.values.get('bazaarOrders/'+orderId);
@@ -228,8 +232,47 @@ test('bulk reminder preparation and immediate delivery allow overdue unpaid orde
  assert.deepEqual(f.db.values.get('bazaarEventFinancials/'+eventId),{expenses:[]});
  const again=await manager.admin('mailManualPrepare',params,'test-admin',envelope);
  assert.equal(again.recipients.length,0);assert.equal(again.skipped[0].reason,'already-sent');
- await f.db.doc('bazaarEventProjects/'+eventId).set({...event,transferCutoff:when(-1000)});
+ assert.equal(f.get(anotherJob).status,'queued');
+ assert.deepEqual(f.db.values.get('bazaarOrders/'+anotherOrder),paid);
+ await f.db.doc('bazaarEventProjects/'+eventId).set({...event,status:'draft'});
  await assert.rejects(manager.admin('mailManualPrepare',params,'test-admin',envelope),{code:'failed-precondition'});
+});
+
+test('old queued reminder is not newly activated after cutoff; only a deliberate manual action can authorize one',async()=>{
+ const f=fixture(),id=orderId+'_reminderFinal';
+ await f.db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',transferCutoff:when(-1000)});
+ const job={...mailFields('reminderFinal',when(-100)),eventId,orderId,type:'reminderFinal',mode:'manual',requestedAt:when(-2000)};
+ await f.db.doc('bazaarOutbox/'+id).set(job);
+ await f.mail.deliver(id,envelope);
+ assert.equal(f.get(id).status,'skipped');assert.equal(f.calls.length,0);
+ assert.equal((await f.single('reminderFinal')).status,'sent');assert.equal(f.calls.length,1);f.untouched();
+});
+test('late reminder rechecks current payment and cancellation before contacting the provider',async()=>{
+ for(const patch of [{bankConfirmedAt:when(-100)},{transferReportedAt:when(-100)},{canceledAt:when(-100)}]){
+   const f=fixture(),id=orderId+'_reminderFinal',path='bazaarOrders/'+orderId;
+   await f.db.doc('bazaarEventProjects/'+eventId).set({eventId,status:'closed',transferCutoff:when(-1000)});
+   const manager=createMailAdmin(f.db,f.mail);
+   const params={eventId,type:'reminderFinal',audience:'unpaid',ids:[orderId]};
+   assert.equal((await manager.admin('mailManualPrepare',params,'test-admin',envelope)).recipients.length,1);
+   assert.equal((await manager.admin('mailManualQueue',params,'test-admin',envelope)).recipients.length,1);
+   await f.db.doc(path).set(patch,{merge:true});
+   await f.mail.deliver(id,envelope);
+   assert.equal(f.get(id).status,'skipped');assert.equal(f.calls.length,0);
+   await assert.rejects(f.single('reminderFinal'),{code:'failed-precondition'});
+   assert.deepEqual(f.db.values.get(path),{...originalOrder,...patch});
+ }
+});
+test('late manual reminder honors disabled policy, event matching, and provider limits',async()=>{
+ const f=fixture(),path='bazaarEventProjects/'+eventId;
+ const event={eventId,status:'closed',transferCutoff:when(-1000)};
+ await f.db.doc(path).set({...event,eventId:'other-event'});
+ await assert.rejects(f.single('reminderFinal'),{code:'failed-precondition'});
+ await f.db.doc(path).set(event);
+ await f.db.doc('bazaarMailPolicies/'+eventId).set({modes:{reminderFinal:'off'}});
+ await assert.rejects(f.single('reminderFinal'),{code:'failed-precondition'});
+ await f.db.doc('bazaarMailPolicies/'+eventId).set({modes:{reminderFinal:'manual'}});
+ await f.db.doc('bazaarMailUsage/brevo-rolling').set({slots:[],pauseUntil:Date.now()+3600000});
+ assert.equal((await f.single('reminderFinal')).status,'delayed');assert.equal(f.calls.length,0);f.untouched();
 });
 
 test('selected custom bilingual copy is persisted only on selected manual job; default ignores custom draft',async()=>{
