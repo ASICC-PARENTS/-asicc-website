@@ -51,3 +51,26 @@ test('mixed pickup shortage creates separate refund and replacement decisions, k
  assert.equal(values.get(recordPath).items.find(i=>i.id==='b').qty,1);
  await assert.rejects(run(data),{code:'failed-precondition'});
 });
+
+test('actual receipts replace confirmed quantities; sale limits are never used as inventory',()=>{
+ assert.equal(replacementStock([product],[],{})[0].available,null);
+ const receipt={productId:'rice',qty:7,kind:'supplierShort'};
+ const row=replacementStock([product],[purchase],{inventoryReceipts:[receipt]})[0];
+ assert.equal(row.confirmedQty,10);assert.equal(row.receivedQty,7);assert.equal(row.available,1);assert.equal(row.source,'receipt');
+ const zero=replacementStock([product],[purchase],{inventoryReceipts:[{...receipt,qty:0}]})[0];
+ assert.equal(zero.receivedQty,0);assert.equal(zero.available,0);assert.equal(zero.balance,-6);
+ const missing=replacementStock([product],[],{inventoryReceipts:[{...receipt,qty:8}]})[0];
+ assert.equal(missing.confirmedQty,null);assert.equal(missing.available,2);
+});
+test('non-delivery is not silently restored; a physically accounted shortage is not deducted twice',()=>{
+ const orders=[{id:orderId,shortageItems:[{id:'rice',qty:2}]}];
+ const p={...product,soldQty:8},stock=(book)=>replacementStock([p],[purchase],book,'',orders)[0];
+ assert.equal(stock({}).available,2);
+ const receipt={productId:'rice',qty:9};
+ const booked=stock({inventoryReceipts:[receipt]});
+ assert.equal(booked.coveredShortageQty,1);assert.equal(booked.allocatedQty,7);assert.equal(booked.available,2);
+ const lost=stock({inventoryReceipts:[receipt],losses:[{productId:'rice',qty:1,kind:'lost',orderId}]});
+ assert.equal(lost.coveredShortageQty,2);assert.equal(lost.allocatedQty,6);assert.equal(lost.available,2);
+ const unrelated=stock({inventoryReceipts:[receipt],losses:[{productId:'rice',qty:1,kind:'lost'}]});
+ assert.equal(unrelated.coveredShortageQty,1);assert.equal(unrelated.available,1);
+});
