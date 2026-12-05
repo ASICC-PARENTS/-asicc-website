@@ -8,6 +8,7 @@ const integration = import.meta.env.PUBLIC_ASICC_INTEGRATION_TEST === 'true';
 const bazaar = integration ? {...originalBazaar,enabled:true,link:'bazaar/',button:{ko:'온라인 바자회 보기',fr:'Voir le bazar en ligne'},status:{ko:'통합 테스트 · 실제 송금 금지',fr:'Site de test · Aucun virement réel'}} : originalBazaar;
 // Static, CMS-controlled fallbacks are visible even before Firebase loads.
 // Administrators may temporarily override the two editorial banners in Firestore.
+const collegeAdmissionsLink = 'news/2026-12-03-college-les-bruyeres-admissions-2027/';
 const editorial = [
   { id: 'bazaar', data: bazaar, className: 'bazaar-banner', decoration: '🎁' },
   { id: 'admissions', data: admissions, className: 'admissions-banner', decoration: '📚' },
@@ -17,7 +18,7 @@ const donationReady = (v: string) => /^https:\/\/www\.helloasso\.com\//i.test(v)
 ---
 <section class="wrap home-campaigns" aria-label={L(lang,{ko:'ASICC 공지와 후원 안내',fr:'Actualités et soutien à l’ASICC'})}>
   <div class="editorial-banners">
-    {editorial.map(({id,data,className,decoration}) => <article class={`campaign-banner ${className}`} data-editorial-banner={id} hidden={!data.enabled}>
+    {editorial.map(({id,data,className,decoration}) => <article class={`campaign-banner ${className}`} data-editorial-banner={id} data-school-campaign-link={id === 'bazaar' ? collegeAdmissionsLink : undefined} hidden={!data.enabled}>
       <div class="campaign-content">
         <span class="campaign-kicker" data-field="eyebrow" data-default-eyebrow={L(lang,data.eyebrow)}>{L(lang,data.eyebrow)}</span>
         <h2 data-field="title">{L(lang,data.title)}</h2>
@@ -27,7 +28,7 @@ const donationReady = (v: string) => /^https:\/\/www\.helloasso\.com\//i.test(v)
           <span data-field="button">{L(lang,data.button)}</span> <span aria-hidden="true">→</span>
         </a>
       </div>
-      <div class="campaign-decoration" aria-hidden="true">{decoration}</div>
+      <div class="campaign-decoration" aria-hidden="true">{data.link === collegeAdmissionsLink ? '📚' : decoration}</div>
     </article>)}
   </div>
   {donation.enabled && <article class="campaign-banner support-banner">
@@ -85,6 +86,10 @@ const donationReady = (v: string) => /^https:\/\/www\.helloasso\.com\//i.test(v)
         link.href = item.link.startsWith('https://') ? item.link : `${BASE}${lang}/${item.link}`;
         if (item.link.startsWith('https://')) { link.target='_blank';link.rel='noopener noreferrer'; }
         else {link.removeAttribute('target');link.removeAttribute('rel');}
+      }
+      if (key === 'bazaar') {
+        const icon = banner.querySelector<HTMLElement>('.campaign-decoration');
+        if (icon) icon.textContent = item.link === banner.dataset.schoolCampaignLink ? '📚' : '🎁';
       }
       const state=banner.querySelector<HTMLElement>('[data-status-wrap]');
       if(state)state.hidden=!item[`status_${lang}`];
