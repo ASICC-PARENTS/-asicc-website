@@ -7,18 +7,18 @@
     },
     "title": {
       "ko": "Les Bruyères 중학교 한국어 국제섹션 모집",
-      "fr": "Section internationale coréenne : candidatures au collège Les Bruyères"
+      "fr": "Candidatures en section internationale coréenne : collège Les Bruyères"
     },
     "body": {
-      "ko": "2027년 3월 5일 학교 공지상 마감(3월 4일까지 제출 권장). 지원서와 제출 방법, 전형 일정을 확인하세요.",
-      "fr": "Date limite annoncée par le collège : 5 mars 2027. Dépôt conseillé au plus tard le 4 mars. Consultez le dossier et le calendrier."
+      "ko": "지원서, 제출 방법, 전형 일정을 확인하세요. 학교 공지상 마감은 3월 5일이며, 3월 4일까지 제출을 권장합니다.",
+      "fr": "Consultez le dossier, les modalités de dépôt et le calendrier. Le collège indique le 5 mars comme date limite. Dépôt conseillé au plus tard le 4 mars."
     },
     "status": {
       "ko": "유치원·초등(일드프랑스 거주): 12월 18일 마감 · 중학교: 2027년 3월 5일 전 제출",
       "fr": "Maternelle et élémentaire (familles en Île-de-France) : jusqu’au 18 décembre · Collège : avant le 5 mars 2027"
     },
     "button": {
-      "ko": "중학교 모집 공고 보기",
+      "ko": "모집 공고 보기",
       "fr": "Voir les modalités d’admission"
     },
     "link": "news/2026-12-03-college-les-bruyeres-admissions-2027/"
@@ -49,24 +49,24 @@
   "admissions": {
     "enabled": true,
     "eyebrow": {
-      "ko": "📣 2027–2028 · 유치원·초등 모집 중",
-      "fr": "📣 2027–2028 · MATERNELLE & ÉLÉMENTAIRE : OUVERT"
+      "ko": "📣 2027–2028학년도 · 유치원·초등 모집",
+      "fr": "📣 RENTRÉE 2027–2028 · MATERNELLE ET ÉLÉMENTAIRE"
     },
     "title": {
-      "ko": "한국어 국제섹션, 새로운 친구들을 기다려요! 🎒",
-      "fr": "La section coréenne attend ses nouveaux élèves ! 🎒"
+      "ko": "유치원·초등학교 한국어 국제섹션 모집",
+      "fr": "Candidatures en section internationale coréenne : maternelle et élémentaire"
     },
     "body": {
-      "ko": "2027–2028학년도 유치원·초등학교 신입생 모집 중! 지원 일정과 방법을 확인해 보세요.",
-      "fr": "Les candidatures en maternelle et en élémentaire sont ouvertes pour 2027–2028. Découvrez les modalités et les dates !"
+      "ko": "지원서, 온라인 접수 방법, 전형 일정을 확인하세요.",
+      "fr": "Consultez le dossier, les modalités de candidature en ligne et le calendrier."
     },
     "status": {
       "ko": "유치원·초등(일드프랑스 거주): 12월 18일 마감 · 중학교: 2027년 3월 5일 전 제출",
       "fr": "Maternelle et élémentaire (familles en Île-de-France) : jusqu’au 18 décembre · Collège : avant le 5 mars 2027"
     },
     "button": {
-      "ko": "모집 공고 바로가기",
-      "fr": "Voir l’annonce des admissions"
+      "ko": "모집 공고 보기",
+      "fr": "Voir les modalités d’admission"
     },
     "link": "news/2026-10-08-admissions/"
   }
