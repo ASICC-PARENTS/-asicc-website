@@ -14,8 +14,8 @@
       "fr": "Consultez le dossier, les modalités de dépôt et le calendrier. Le collège indique le 5 mars comme date limite. Dépôt conseillé au plus tard le 4 mars."
     },
     "status": {
-      "ko": "유치원·초등(일드프랑스 거주): 12월 18일 마감 · 중학교: 2027년 3월 5일 전 제출",
-      "fr": "Maternelle et élémentaire (familles en Île-de-France) : jusqu’au 18 décembre · Collège : avant le 5 mars 2027"
+      "ko": "중학교: 2027년 3월 4일까지 제출 권장",
+      "fr": "Collège : dépôt conseillé au plus tard le 4 mars 2027"
     },
     "button": {
       "ko": "모집 공고 보기",
@@ -57,12 +57,12 @@
       "fr": "Candidatures en section internationale coréenne : maternelle et élémentaire"
     },
     "body": {
-      "ko": "지원서, 온라인 접수 방법, 전형 일정을 확인하세요.",
-      "fr": "Consultez le dossier, les modalités de candidature en ligne et le calendrier."
+      "ko": "일드프랑스 거주 지원 가정에는 면접 안내 또는 서류 심사 결과가 이메일로 발송됩니다. 일드프랑스 외 거주 가정은 2027년 4월 30일까지 지원할 수 있습니다.",
+      "fr": "Les familles d’Île-de-France recevront une convocation à un entretien ou un avis de refus par e-mail. Les familles résidant hors Île-de-France peuvent candidater jusqu’au 30 avril 2027."
     },
     "status": {
-      "ko": "유치원·초등(일드프랑스 거주): 12월 18일 마감 · 중학교: 2027년 3월 5일 전 제출",
-      "fr": "Maternelle et élémentaire (familles en Île-de-France) : jusqu’au 18 décembre · Collège : avant le 5 mars 2027"
+      "ko": "일드프랑스 거주 가정: 접수 종료 · 2027년 1월 18~20일 이메일 안내",
+      "fr": "Familles d’Île-de-France : candidatures closes · réponse par e-mail du 18 au 20 janvier 2027"
     },
     "button": {
       "ko": "모집 공고 보기",
